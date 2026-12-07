@@ -58,8 +58,9 @@ object CsvRecovery {
             )
         }
 
+        var tempFile: File? = null
         try {
-            val tempFile = File.createTempFile("imu_repair_", ".csv", csvFile.parentFile)
+            tempFile = File.createTempFile("imu_repair_", ".csv", csvFile.parentFile)
             var totalLines = 0L
             var validLines = 0L
             var removedLines = 0L
@@ -110,13 +111,22 @@ object CsvRecovery {
                 }
             }
 
-            // Replace original file with repaired version
-            if (!csvFile.delete()) {
-                Log.w(TAG, "Failed to delete original CSV file")
+            // Replace original file atomically where supported, falling back to copy-overwrite
+            val replaced = if (tempFile.renameTo(csvFile)) {
+                true
+            } else {
+                try {
+                    tempFile.copyTo(csvFile, overwrite = true)
+                    tempFile.delete()
+                    true
+                } catch (copyEx: Exception) {
+                    Log.e(TAG, "Failed to replace repaired CSV file", copyEx)
+                    tempFile.delete()
+                    false
+                }
             }
 
-            if (!tempFile.renameTo(csvFile)) {
-                Log.e(TAG, "Failed to rename repaired CSV file")
+            if (!replaced) {
                 return CsvRecoveryResult(
                     success = false,
                     totalLines = totalLines,
@@ -138,6 +148,7 @@ object CsvRecovery {
                 removedLines = removedLines
             )
         } catch (e: Exception) {
+            tempFile?.delete()
             Log.e(TAG, "Failed to validate and repair CSV file", e)
             return CsvRecoveryResult(
                 success = false,

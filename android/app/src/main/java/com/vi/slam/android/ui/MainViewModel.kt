@@ -248,6 +248,7 @@ class MainViewModel(
     private suspend fun stopStreaming() {
         try {
             connectionManager?.disconnect()
+            connectionManager = null
             Log.i(TAG, "WebRTC connection stopped")
 
             _uiState.value = _uiState.value.copy(
@@ -256,6 +257,7 @@ class MainViewModel(
                 streamingError = null
             )
         } catch (e: Exception) {
+            connectionManager = null
             Log.e(TAG, "Exception during streaming stop", e)
             _uiState.value = _uiState.value.copy(
                 isStreaming = false,

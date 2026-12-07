@@ -56,67 +56,76 @@ class WebRtcConnectionManager(
 
         Log.d(TAG, "Initializing WebRTC connection manager...")
 
-        // Initialize WebRTC client
-        webRtcClient = WebRtcClient(
-            context = context,
-            iceServers = iceServers,
-            listener = object : WebRtcClientListener {
-                override fun onLocalDescription(sdp: SessionDescription) {
-                    handleLocalDescription(sdp)
-                }
+        try {
+            // Initialize WebRTC client
+            webRtcClient = WebRtcClient(
+                context = context,
+                iceServers = iceServers,
+                listener = object : WebRtcClientListener {
+                    override fun onLocalDescription(sdp: SessionDescription) {
+                        handleLocalDescription(sdp)
+                    }
 
-                override fun onIceCandidate(candidate: IceCandidate) {
-                    handleIceCandidate(candidate)
-                }
+                    override fun onIceCandidate(candidate: IceCandidate) {
+                        handleIceCandidate(candidate)
+                    }
 
-                override fun onConnected() {
-                    Log.i(TAG, "WebRTC peer connection established")
-                    listener.onConnected()
-                }
+                    override fun onConnected() {
+                        Log.i(TAG, "WebRTC peer connection established")
+                        listener.onConnected()
+                    }
 
-                override fun onDisconnected() {
-                    Log.w(TAG, "WebRTC peer connection disconnected")
-                    listener.onDisconnected("Peer connection lost")
-                }
+                    override fun onDisconnected() {
+                        Log.w(TAG, "WebRTC peer connection disconnected")
+                        isConnecting.set(false)
+                        listener.onDisconnected("Peer connection lost")
+                    }
 
-                override fun onDataChannelOpened(channel: DataChannel) {
-                    Log.i(TAG, "DataChannel opened: ${channel.label()}")
-                    listener.onDataChannelReady(channel)
-                }
+                    override fun onDataChannelOpened(channel: DataChannel) {
+                        Log.i(TAG, "DataChannel opened: ${channel.label()}")
+                        listener.onDataChannelReady(channel)
+                    }
 
-                override fun onError(message: String) {
-                    Log.e(TAG, "WebRTC error: $message")
-                    listener.onError(message)
+                    override fun onError(message: String) {
+                        Log.e(TAG, "WebRTC error: $message")
+                        isConnecting.set(false)
+                        listener.onError(message)
+                    }
                 }
-            }
-        )
+            )
 
-        webRtcClient.initialize()
+            webRtcClient.initialize()
 
-        // Initialize signaling client
-        signalingClient = SignalingClient(
-            serverUrl = signalingServerUrl,
-            listener = object : SignalingListener {
-                override fun onConnected() {
-                    Log.i(TAG, "Signaling server connected")
-                    handleSignalingConnected()
+            // Initialize signaling client
+            signalingClient = SignalingClient(
+                serverUrl = signalingServerUrl,
+                listener = object : SignalingListener {
+                    override fun onConnected() {
+                        Log.i(TAG, "Signaling server connected")
+                        handleSignalingConnected()
+                    }
+
+                    override fun onMessageReceived(message: SignalingMessage) {
+                        handleSignalingMessage(message)
+                    }
+
+                    override fun onDisconnected(reason: String) {
+                        Log.w(TAG, "Signaling disconnected: $reason")
+                        isConnecting.set(false)
+                        listener.onDisconnected("Signaling: $reason")
+                    }
+
+                    override fun onError(message: String) {
+                        Log.e(TAG, "Signaling error: $message")
+                        isConnecting.set(false)
+                        listener.onError("Signaling: $message")
+                    }
                 }
-
-                override fun onMessageReceived(message: SignalingMessage) {
-                    handleSignalingMessage(message)
-                }
-
-                override fun onDisconnected(reason: String) {
-                    Log.w(TAG, "Signaling disconnected: $reason")
-                    listener.onDisconnected("Signaling: $reason")
-                }
-
-                override fun onError(message: String) {
-                    Log.e(TAG, "Signaling error: $message")
-                    listener.onError("Signaling: $message")
-                }
-            }
-        )
+            )
+        } catch (e: Exception) {
+            isInitialized.set(false)
+            throw e
+        }
 
         Log.i(TAG, "WebRTC connection manager initialized")
     }
@@ -205,8 +214,12 @@ class WebRtcConnectionManager(
 
         isConnecting.set(false)
 
-        signalingClient.shutdown()
-        webRtcClient.close()
+        if (::signalingClient.isInitialized) {
+            signalingClient.shutdown()
+        }
+        if (::webRtcClient.isInitialized) {
+            webRtcClient.close()
+        }
 
         isInitialized.set(false)
 

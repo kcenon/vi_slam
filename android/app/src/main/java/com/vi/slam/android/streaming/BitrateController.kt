@@ -47,6 +47,7 @@ class BitrateController(
         private const val PACKET_LOSS_BAD = 0.05      // >5% packet loss is bad
     }
 
+    @Volatile
     private var currentBitrate = initialBitrate
 
     private val isRunning = AtomicBoolean(false)
@@ -54,7 +55,9 @@ class BitrateController(
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
     // Network statistics
+    @Volatile
     private var lastRttMs = 0
+    @Volatile
     private var lastPacketLoss = 0.0
     private var goodConditionsCount = 0
 
@@ -119,11 +122,12 @@ class BitrateController(
      * @param packetLoss Packet loss ratio (0.0 to 1.0)
      */
     fun updateNetworkStats(rttMs: Int, packetLoss: Double) {
+        val clampedLoss = packetLoss.coerceIn(0.0, 1.0)
         lastRttMs = rttMs
-        lastPacketLoss = packetLoss.coerceIn(0.0, 1.0)
+        lastPacketLoss = clampedLoss
 
         Log.d(TAG, "Network stats updated: RTT=${rttMs}ms, " +
-                "Loss=${String.format("%.2f%%", packetLoss * 100)}")
+                "Loss=${String.format("%.2f%%", clampedLoss * 100)}")
     }
 
     /**
