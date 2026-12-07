@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <deque>
+#include <mutex>
 #include "webrtc_receiver.hpp"
 
 namespace vi_slam {
@@ -62,8 +63,12 @@ public:
     void updateRates(int frameCount, int imuCount);
 
 private:
+    // Thread safety for recordFrame / recordIMUSample called from receiver thread
+    mutable std::mutex mutex_;
+
     // Timing
     std::chrono::steady_clock::time_point lastUpdateTime_;
+    std::chrono::steady_clock::time_point lastRateUpdateTime_;
 
     // Frame statistics
     int lastFrameCount_;
@@ -92,6 +97,7 @@ private:
      * @return Formatted string
      */
     std::string formatDataRate(double bytesPerSecond) const;
+    std::string formatBytes(double bytes) const;
 
     /**
      * Clean up old entries from history (older than 60 seconds).

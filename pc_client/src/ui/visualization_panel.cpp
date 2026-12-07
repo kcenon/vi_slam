@@ -85,6 +85,7 @@ bool VisualizationPanel::initialize(const Config& config) {
     // Create framebuffer for offscreen rendering
     if (!createFramebuffer(viewportWidth_, viewportHeight_)) {
         std::cerr << "Failed to create framebuffer" << std::endl;
+        initialized_ = true;  // Allow shutdown() to release partially created resources
         shutdown();
         return false;
     }
@@ -184,9 +185,13 @@ void VisualizationPanel::update() {
         handleInput();
     }
 
-    // Update camera controller
+    // Update camera controller using actual frame delta time
     if (cameraController_) {
-        cameraController_->update(1.0f / 60.0f);  // Assume 60 FPS
+        float dt = ImGui::GetIO().DeltaTime;
+        if (dt <= 0.0f || dt > 0.1f) {
+            dt = 1.0f / 60.0f;
+        }
+        cameraController_->update(dt);
 
         // Update renderer view matrix from camera
         Eigen::Matrix4f viewMatrix = cameraController_->getViewMatrix();

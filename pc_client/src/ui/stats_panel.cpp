@@ -10,6 +10,7 @@ namespace ui {
 
 StatsPanel::StatsPanel()
     : lastUpdateTime_(std::chrono::steady_clock::now()),
+      lastRateUpdateTime_(std::chrono::steady_clock::now()),
       lastFrameCount_(0),
       currentFPS_(0.0),
       lastIMUCount_(0),
@@ -78,10 +79,20 @@ void StatsPanel::render(WebRTCReceiver& receiver, int frameCount, int imuCount) 
     ImGui::SameLine(150);
     ImGui::Text("%d", imuCount);
 
+    size_t totalBytes = 0;
+    size_t frameHistorySize = 0;
+    size_t imuHistorySize = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        totalBytes = totalBytesReceived_;
+        frameHistorySize = frameHistory_.size();
+        imuHistorySize = imuHistory_.size();
+    }
+
     ImGui::Text("Total Data:");
     ImGui::SameLine(150);
-    if (totalBytesReceived_ > 0) {
-        ImGui::Text("%s", formatDataRate(totalBytesReceived_).c_str());
+    if (totalBytes > 0) {
+        ImGui::Text("%s", formatBytes(static_cast<double>(totalBytes)).c_str());
     } else {
         ImGui::Text("0 B");
     }
@@ -95,7 +106,7 @@ void StatsPanel::render(WebRTCReceiver& receiver, int frameCount, int imuCount) 
     // Frame buffer indicator (simulated - would need actual buffer data)
     ImGui::Text("Frame Buffer:");
     ImGui::SameLine(150);
-    float frameBufferUtil = std::min(1.0f, static_cast<float>(frameHistory_.size()) / 100.0f);
+    float frameBufferUtil = std::min(1.0f, static_cast<float>(frameHistorySize) / 100.0f);
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
         frameBufferUtil > 0.8f ? ImVec4(1.0f, 0.0f, 0.0f, 1.0f) :  // Red if high
         frameBufferUtil > 0.5f ? ImVec4(1.0f, 1.0f, 0.0f, 1.0f) :  // Yellow if medium
@@ -108,7 +119,7 @@ void StatsPanel::render(WebRTCReceiver& receiver, int frameCount, int imuCount) 
     // IMU buffer indicator (simulated)
     ImGui::Text("IMU Buffer:");
     ImGui::SameLine(150);
-    float imuBufferUtil = std::min(1.0f, static_cast<float>(imuHistory_.size()) / 100.0f);
+    float imuBufferUtil = std::min(1.0f, static_cast<float>(imuHistorySize) / 100.0f);
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
         imuBufferUtil > 0.8f ? ImVec4(1.0f, 0.0f, 0.0f, 1.0f) :
         imuBufferUtil > 0.5f ? ImVec4(1.0f, 1.0f, 0.0f, 1.0f) :
@@ -184,12 +195,14 @@ void StatsPanel::update() {
 
 void StatsPanel::recordFrame(size_t size) {
     auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(mutex_);
     frameHistory_.push_back({now, size});
     totalBytesReceived_ += size;
 }
 
 void StatsPanel::recordIMUSample(size_t size) {
     auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(mutex_);
     imuHistory_.push_back({now, size});
     totalBytesReceived_ += size;
 }
@@ -197,10 +210,10 @@ void StatsPanel::recordIMUSample(size_t size) {
 void StatsPanel::updateRates(int frameCount, int imuCount) {
     auto now = std::chrono::steady_clock::now();
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-        now - lastUpdateTime_
+        now - lastRateUpdateTime_
     ).count();
 
-    if (elapsed > 0) {
+    if (elapsed >= 200) {
         double elapsedSeconds = elapsed / 1000.0;
 
         // Calculate FPS
@@ -214,33 +227,41 @@ void StatsPanel::updateRates(int frameCount, int imuCount) {
         // Calculate data rate from history
         size_t bytesInLastSecond = 0;
         auto cutoffTime = now - std::chrono::seconds(1);
-        for (const auto& entry : frameHistory_) {
-            if (entry.first >= cutoffTime) {
-                bytesInLastSecond += entry.second;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (const auto& entry : frameHistory_) {
+                if (entry.first >= cutoffTime) {
+                    bytesInLastSecond += entry.second;
+                }
+            }
+            for (const auto& entry : imuHistory_) {
+                if (entry.first >= cutoffTime) {
+                    bytesInLastSecond += entry.second;
+                }
             }
         }
-        for (const auto& entry : imuHistory_) {
-            if (entry.first >= cutoffTime) {
-                bytesInLastSecond += entry.second;
-            }
-        }
-        currentDataRate_ = bytesInLastSecond;
-    }
+        currentDataRate_ = static_cast<double>(bytesInLastSecond);
 
-    lastFrameCount_ = frameCount;
-    lastIMUCount_ = imuCount;
+        lastFrameCount_ = frameCount;
+        lastIMUCount_ = imuCount;
+        lastRateUpdateTime_ = now;
+    }
 }
 
 std::string StatsPanel::formatDataRate(double bytesPerSecond) const {
+    return formatBytes(bytesPerSecond) + "/s";
+}
+
+std::string StatsPanel::formatBytes(double bytes) const {
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(2);
 
-    if (bytesPerSecond >= 1024 * 1024) {
-        oss << (bytesPerSecond / (1024 * 1024)) << " MB/s";
-    } else if (bytesPerSecond >= 1024) {
-        oss << (bytesPerSecond / 1024) << " KB/s";
+    if (bytes >= 1024.0 * 1024.0) {
+        oss << (bytes / (1024.0 * 1024.0)) << " MB";
+    } else if (bytes >= 1024.0) {
+        oss << (bytes / 1024.0) << " KB";
     } else {
-        oss << bytesPerSecond << " B/s";
+        oss << bytes << " B";
     }
 
     return oss.str();
@@ -249,6 +270,8 @@ std::string StatsPanel::formatDataRate(double bytesPerSecond) const {
 void StatsPanel::cleanupHistory() {
     auto now = std::chrono::steady_clock::now();
     auto cutoffTime = now - std::chrono::seconds(60);
+
+    std::lock_guard<std::mutex> lock(mutex_);
 
     // Remove old frame history entries
     while (!frameHistory_.empty() && frameHistory_.front().first < cutoffTime) {

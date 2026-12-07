@@ -1,4 +1,5 @@
 #include "ui/export_panel.hpp"
+#include <cstring>
 #include <sstream>
 #include <chrono>
 #include <thread>
@@ -189,8 +190,8 @@ void ExportPanel::update() {
         statusMessageTime_ -= ImGui::GetIO().DeltaTime;
     }
 
-    // Check export completion
-    if (exportStatus_ == ExportStatus::IN_PROGRESS) {
+    // Check export completion whenever a background export task is active
+    if (exportFuture_.valid()) {
         checkExportCompletion();
     }
 }
@@ -206,7 +207,6 @@ bool ExportPanel::isExporting() const {
 void ExportPanel::cancelExport() {
     if (exportStatus_ == ExportStatus::IN_PROGRESS) {
         exportCancelled_ = true;
-        exportStatus_ = ExportStatus::CANCELLED;
     }
 }
 
@@ -250,12 +250,18 @@ void ExportPanel::startExport() {
     exportProgress_ = 0.0f;
     exportCancelled_ = false;
 
+    // Snapshot parameters by value so UI edits cannot race with the background task
+    const ExportFormat format = selectedFormat_;
+    const ExportScope scope = selectedScope_;
+    const std::string filepath = outputPath_;
+    ExportCallback callback = exportCallback_;
+
     // Launch asynchronous export
-    exportFuture_ = std::async(std::launch::async, [this]() {
-        return exportCallback_(
-            selectedFormat_,
-            selectedScope_,
-            outputPath_,
+    exportFuture_ = std::async(std::launch::async, [this, callback, format, scope, filepath]() {
+        return callback(
+            format,
+            scope,
+            filepath,
             exportProgress_,
             exportCancelled_
         );
@@ -272,7 +278,12 @@ void ExportPanel::checkExportCompletion() {
     // Check if export task is complete
     auto status = exportFuture_.wait_for(std::chrono::milliseconds(0));
     if (status == std::future_status::ready) {
-        bool success = exportFuture_.get();
+        bool success = false;
+        try {
+            success = exportFuture_.get();
+        } catch (...) {
+            success = false;
+        }
 
         if (exportCancelled_) {
             exportStatus_ = ExportStatus::CANCELLED;

@@ -5,6 +5,7 @@
 #include <opencv2/opencv.hpp>
 #include <Eigen/Core>
 #include "webrtc_receiver.hpp"
+#include "common/logging.hpp"
 #include "slam/slam_engine.hpp"
 #include "slam/output/trajectory_exporter.hpp"
 #include "slam/output/pointcloud_exporter.hpp"
@@ -20,6 +21,8 @@
 #include "ui/export_panel.hpp"
 #include "ui/visualization_panel.hpp"
 #include "ui/config_panel.hpp"
+#include "visualizer/trajectory_renderer.hpp"
+#include "visualizer/point_cloud_renderer.hpp"
 #endif
 
 static void glfwErrorCallback(int error, const char* description) {
@@ -115,10 +118,12 @@ int main(int argc, char** argv) {
 
     std::mutex trajectoryMutex;
     std::vector<vi_slam::Pose6DoF> trajectoryHistory;
-    slamEngine.setPoseCallback([&trajectoryMutex, &trajectoryHistory](const vi_slam::Pose6DoF& pose) {
+    std::atomic<bool> visualizationDirty{false};
+    slamEngine.setPoseCallback([&trajectoryMutex, &trajectoryHistory, &visualizationDirty](const vi_slam::Pose6DoF& pose) {
         if (pose.valid) {
             std::lock_guard<std::mutex> lock(trajectoryMutex);
             trajectoryHistory.push_back(pose);
+            visualizationDirty.store(true);
         }
     });
 
@@ -175,11 +180,23 @@ int main(int argc, char** argv) {
     });
 
     // Set up configuration panel callback
-    configPanel.setApplyCallback([](const vi_slam::config::Settings& settings) {
-        std::cout << "Configuration applied:" << std::endl;
-        std::cout << "  Display theme: " << settings.getString("display.theme") << std::endl;
-        std::cout << "  FPS limit: " << settings.getInt("performance.fps_limit") << std::endl;
-        std::cout << "  Auto-reconnect: " << (settings.getBool("network.auto_reconnect") ? "enabled" : "disabled") << std::endl;
+    configPanel.setApplyCallback([&connectionPanel](const vi_slam::config::Settings& settings) {
+        const std::string theme = settings.getString("display.theme");
+        if (theme == "light") {
+            ImGui::StyleColorsLight();
+        } else if (theme == "classic") {
+            ImGui::StyleColorsClassic();
+        } else {
+            ImGui::StyleColorsDark();
+        }
+
+        connectionPanel.setAutoReconnect(settings.getBool("network.auto_reconnect"));
+
+        const std::string logLevel = settings.getString("advanced.log_level");
+        vi_slam::Logger::instance().setLevel(vi_slam::stringToLogLevel(logLevel));
+
+        std::cout << "Configuration applied (theme=" << theme
+                  << ", log_level=" << logLevel << ")" << std::endl;
     });
 
     // Set up export panel callback
@@ -268,6 +285,41 @@ int main(int argc, char** argv) {
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
 
+        // Sync new SLAM trajectory & map points to 3D visualizer on the OpenGL thread
+        if (visualizationPanel.isInitialized() && visualizationDirty.exchange(false)) {
+            if (auto* trajRenderer = visualizationPanel.getTrajectoryRenderer()) {
+                std::vector<vi_slam::visualizer::TrajectoryRenderer::Pose> renderPoses;
+                {
+                    std::lock_guard<std::mutex> lock(trajectoryMutex);
+                    renderPoses.reserve(trajectoryHistory.size());
+                    for (const auto& p : trajectoryHistory) {
+                        vi_slam::visualizer::TrajectoryRenderer::Pose rp;
+                        rp.transform = Eigen::Isometry3d::Identity();
+                        rp.transform.translation() = p.position;
+                        if (p.orientation.norm() > 1e-9) {
+                            rp.transform.linear() = p.orientation.normalized().toRotationMatrix();
+                        }
+                        rp.trackingQuality = 1.0f;
+                        renderPoses.push_back(rp);
+                    }
+                }
+                trajRenderer->updateTrajectory(renderPoses);
+            }
+
+            if (auto* pcRenderer = visualizationPanel.getPointCloudRenderer()) {
+                auto mapPoints = slamEngine.getMapPoints();
+                std::vector<Eigen::Vector3d> positions;
+                std::vector<Eigen::Vector3f> colors;
+                positions.reserve(mapPoints.size());
+                colors.reserve(mapPoints.size());
+                for (const auto& mp : mapPoints) {
+                    positions.push_back(mp.position);
+                    colors.emplace_back(mp.color(0) / 255.0f, mp.color(1) / 255.0f, mp.color(2) / 255.0f);
+                }
+                pcRenderer->updatePointCloud(positions, colors);
+            }
+        }
+
         // Update UI panels state
         connectionPanel.update(receiver, signalingUrl);
         statsPanel.update();
@@ -352,7 +404,9 @@ int main(int argc, char** argv) {
     std::cout << "Visualizer: Not available (rebuild with GLFW support)" << std::endl;
     std::cout << "\nInitializing WebRTC receiver..." << std::endl;
 
-    // Fallback to console mode (original implementation)
+    // Fallback to console mode with SLAMEngine wired
+    vi_slam::SLAMEngine slamEngine;
+    slamEngine.selectFramework(vi_slam::SLAMFrameworkType::VINS_MONO);
     vi_slam::WebRTCReceiver receiver;
 
     if (!receiver.initialize()) {
@@ -360,17 +414,20 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    receiver.setVideoCallback([](const cv::Mat& frame, int64_t timestamp) {
-        static int frameCount = 0;
-        if (++frameCount % 30 == 0) {
+    std::atomic<int> consoleFrameCount{0};
+    std::atomic<int> consoleImuCount{0};
+
+    receiver.setVideoCallback([&consoleFrameCount, &slamEngine](const cv::Mat& frame, int64_t timestamp) {
+        slamEngine.processImage(frame, timestamp);
+        if (++consoleFrameCount % 30 == 0) {
             std::cout << "Received frame: " << frame.cols << "x" << frame.rows
                       << " at " << timestamp << std::endl;
         }
     });
 
-    receiver.setIMUCallback([](const vi_slam::IMUSample& imu) {
-        static int imuCount = 0;
-        if (++imuCount % 100 == 0) {
+    receiver.setIMUCallback([&consoleImuCount, &slamEngine](const vi_slam::IMUSample& imu) {
+        slamEngine.processIMU(imu);
+        if (++consoleImuCount % 100 == 0) {
             std::cout << "Received IMU: acc=(" << imu.accX() << ", " << imu.accY()
                       << ", " << imu.accZ() << ") gyro=(" << imu.gyroX() << ", "
                       << imu.gyroY() << ", " << imu.gyroZ() << ")" << std::endl;
