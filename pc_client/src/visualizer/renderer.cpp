@@ -46,6 +46,11 @@ bool Renderer::initialize(const Config& config) {
         return false;
     }
 
+    if (config.width <= 0 || config.height <= 0) {
+        std::cerr << "Invalid renderer dimensions: " << config.width << "x" << config.height << std::endl;
+        return false;
+    }
+
     config_ = config;
 
     // Set error callback

@@ -167,7 +167,10 @@ void TrajectoryRenderer::updateTrajectory(const std::vector<Pose>& poses) {
     std::vector<Eigen::Vector3f> frustumVertices;
     std::vector<Eigen::Vector3f> frustumColors;
 
-    for (size_t i = 0; i < poses.size(); i += config_.frustumInterval) {
+    const size_t frustumStep = config_.frustumInterval > 0
+        ? static_cast<size_t>(config_.frustumInterval)
+        : 1;
+    for (size_t i = 0; i < poses.size(); i += frustumStep) {
         Eigen::Vector3f color = interpolateColor(poses[i].trackingQuality);
         generateFrustum(poses[i].transform, frustumVertices, frustumColors, color);
     }

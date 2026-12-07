@@ -107,8 +107,12 @@ void CameraController::update(float deltaTime) {
     currentTarget_ = lerp(currentTarget_, targetTarget_, t);
     currentUp_ = lerp(currentUp_, targetUp_, t);
 
-    // Renormalize up vector
-    currentUp_.normalize();
+    // Renormalize up vector safely
+    if (currentUp_.norm() > EPSILON) {
+        currentUp_.normalize();
+    } else {
+        currentUp_ = Eigen::Vector3f(0.0f, 1.0f, 0.0f);
+    }
 }
 
 void CameraController::onMousePress(int button, double x, double y) {
@@ -161,11 +165,14 @@ void CameraController::frameScene(const Eigen::Vector3f& sceneCenter, float scen
     float fovRadians = 45.0f * PI / 180.0f;
     float requiredDistance = sceneRadius / std::tan(fovRadians * 0.5f);
 
-    // Add 20% margin
-    requiredDistance *= 1.2f;
+    // Add 20% margin and clamp within valid distance bounds
+    requiredDistance = clamp(requiredDistance * 1.2f, config_.minDistance, config_.maxDistance);
 
     // Maintain current viewing direction, just adjust distance
-    Eigen::Vector3f viewDir = (currentTarget_ - currentEye_).normalized();
+    Eigen::Vector3f viewVec = currentTarget_ - currentEye_;
+    Eigen::Vector3f viewDir = (viewVec.norm() > EPSILON)
+        ? viewVec.normalized()
+        : Eigen::Vector3f(0.0f, 0.0f, -1.0f);
 
     targetTarget_ = sceneCenter;
     targetEye_ = sceneCenter - viewDir * requiredDistance;
@@ -243,9 +250,9 @@ void CameraController::pan(double deltaX, double deltaY) {
 }
 
 void CameraController::zoom(double delta) {
-    // Adjust radius
-    radius_ *= (1.0f - static_cast<float>(delta) * config_.zoomSpeed);
-    radius_ = clamp(radius_, config_.minDistance, config_.maxDistance);
+    // Adjust radius safely even for large scroll deltas
+    float zoomFactor = clamp(1.0f - static_cast<float>(delta) * config_.zoomSpeed, 0.1f, 10.0f);
+    radius_ = clamp(radius_ * zoomFactor, config_.minDistance, config_.maxDistance);
 
     // Convert back to Cartesian
     Eigen::Vector3f newRelativePos = sphericalToCartesian(radius_, theta_, phi_);

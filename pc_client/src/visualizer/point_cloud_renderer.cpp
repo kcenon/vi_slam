@@ -179,10 +179,10 @@ void PointCloudRenderer::render(const Eigen::Matrix4f& viewMatrix,
     glUseProgram(shaderProgram_);
 
     // Set uniforms
-    unsigned int viewLoc = glGetUniformLocation(shaderProgram_, "uView");
-    unsigned int projLoc = glGetUniformLocation(shaderProgram_, "uProjection");
-    unsigned int colorLoc = glGetUniformLocation(shaderProgram_, "uDefaultColor");
-    unsigned int useColorsLoc = glGetUniformLocation(shaderProgram_, "uUseVertexColors");
+    int viewLoc = glGetUniformLocation(shaderProgram_, "uView");
+    int projLoc = glGetUniformLocation(shaderProgram_, "uProjection");
+    int colorLoc = glGetUniformLocation(shaderProgram_, "uDefaultColor");
+    int useColorsLoc = glGetUniformLocation(shaderProgram_, "uUseVertexColors");
 
     glUniformMatrix4fv(viewLoc, 1, GL_FALSE, viewMatrix.data());
     glUniformMatrix4fv(projLoc, 1, GL_FALSE, projMatrix.data());
