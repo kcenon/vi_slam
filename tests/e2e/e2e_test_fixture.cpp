@@ -86,6 +86,7 @@ bool E2ETestFixture::loadTestData(const std::string& dataPath) {
     // In production, this would load from actual dataset files
 
     const size_t numSamples = 100;
+    testSamples_.clear();
     testSamples_.reserve(numSamples);
 
     for (size_t i = 0; i < numSamples; ++i) {
@@ -131,6 +132,8 @@ E2ETestResult E2ETestFixture::runStreamingTest(size_t numFrames) {
     }
 
     const size_t framesToProcess = std::min(numFrames, testSamples_.size());
+    frameLatencies_.clear();
+    frameLatencies_.reserve(framesToProcess);
 
     for (size_t i = 0; i < framesToProcess; ++i) {
         const auto& sample = testSamples_[i];

@@ -56,6 +56,7 @@ class IMUCaptureService(
 
     private var accelerometer: Sensor? = null
     private var gyroscope: Sensor? = null
+    @Volatile
     private var isCapturing = false
 
     private val sensorListener = object : SensorEventListener {
@@ -72,14 +73,15 @@ class IMUCaptureService(
                 // Add to buffer
                 buffer.add(sample)
 
-                // Notify callbacks
-                synchronized(callbackLock) {
-                    callbacks.forEach { callback ->
-                        try {
-                            callback(sample)
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Callback error", e)
-                        }
+                // Notify callbacks using a snapshot to avoid ConcurrentModificationException
+                val callbackSnapshot = synchronized(callbackLock) {
+                    callbacks.toList()
+                }
+                callbackSnapshot.forEach { callback ->
+                    try {
+                        callback(sample)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Callback error", e)
                     }
                 }
             } catch (e: Exception) {
@@ -120,7 +122,8 @@ class IMUCaptureService(
         )
 
         if (!accelRegistered || !gyroRegistered) {
-            stopCapture()
+            // Unregister directly because isCapturing is still false here
+            sensorManager.unregisterListener(sensorListener)
             throw SensorException("Failed to register sensor listeners")
         }
 
