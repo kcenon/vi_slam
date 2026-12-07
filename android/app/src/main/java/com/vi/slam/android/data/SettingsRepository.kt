@@ -27,8 +27,10 @@ class SettingsRepository(
         private val datastores = mutableMapOf<String, DataStore<Preferences>>()
 
         private fun Context.getDataStore(name: String): DataStore<Preferences> {
-            return datastores.getOrPut(name) {
-                preferencesDataStore(name = name).getValue(this, String::javaClass)
+            return synchronized(datastores) {
+                datastores.getOrPut(name) {
+                    preferencesDataStore(name = name).getValue(applicationContext ?: this, String::javaClass)
+                }
             }
         }
 

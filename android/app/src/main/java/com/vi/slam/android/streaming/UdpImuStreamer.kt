@@ -35,7 +35,10 @@ class UdpImuStreamer(
         private const val SOCKET_TIMEOUT_MS = 1000
     }
 
+    @Volatile
     private var socket: DatagramSocket? = null
+    @Volatile
+    private var resolvedAddress: InetAddress? = null
     private val isRunning = AtomicBoolean(false)
     private val packetsSent = AtomicLong(0)
     private val bytesSent = AtomicLong(0)
@@ -60,6 +63,7 @@ class UdpImuStreamer(
         }
 
         try {
+            resolvedAddress = InetAddress.getByName(destinationAddress)
             socket = DatagramSocket().apply {
                 soTimeout = SOCKET_TIMEOUT_MS
             }
@@ -70,8 +74,9 @@ class UdpImuStreamer(
             bytesSent.set(0)
 
             Log.i(TAG, "Started UDP IMU streamer: $destinationAddress:$destinationPort")
-        } catch (e: SocketException) {
+        } catch (e: IOException) {
             isRunning.set(false)
+            resolvedAddress = null
             Log.e(TAG, "Failed to start UDP streamer", e)
             throw e
         }
@@ -88,6 +93,7 @@ class UdpImuStreamer(
 
         socket?.close()
         socket = null
+        resolvedAddress = null
 
         logFinalStatistics()
         Log.i(TAG, "Stopped UDP IMU streamer")
@@ -109,13 +115,14 @@ class UdpImuStreamer(
         }
 
         val currentSocket = socket ?: throw IllegalStateException("Socket not initialized")
+        val targetAddress = resolvedAddress ?: InetAddress.getByName(destinationAddress)
 
         try {
             val packet = data.toPacket()
             val datagramPacket = DatagramPacket(
                 packet,
                 packet.size,
-                InetAddress.getByName(destinationAddress),
+                targetAddress,
                 destinationPort
             )
 
@@ -143,7 +150,7 @@ class UdpImuStreamer(
      * @return Statistics snapshot
      */
     fun getStatistics(): StreamingStatistics {
-        val elapsedNs = System.nanoTime() - startTimeNs
+        val elapsedNs = if (startTimeNs > 0L) System.nanoTime() - startTimeNs else 0L
         val elapsedSeconds = elapsedNs / 1_000_000_000.0
         val packets = packetsSent.get()
         val bytes = bytesSent.get()

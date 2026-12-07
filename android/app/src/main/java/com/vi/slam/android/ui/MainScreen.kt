@@ -12,6 +12,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.vi.slam.android.data.SettingsRepository
 
 /**
  * Main screen of the VI-SLAM application.
@@ -30,7 +31,10 @@ fun MainScreen(
     viewModel: MainViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
-                MainViewModel(context)
+                MainViewModel(
+                    context = context,
+                    settingsRepository = SettingsRepository(context)
+                )
             }
         }
     ),

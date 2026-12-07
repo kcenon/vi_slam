@@ -43,6 +43,7 @@ class SignalingClient(
         .pingInterval(PING_INTERVAL_SEC, TimeUnit.SECONDS)
         .build()
 
+    @Volatile
     private var webSocket: WebSocket? = null
     private val isConnected = AtomicBoolean(false)
 
@@ -55,8 +56,8 @@ class SignalingClient(
      * @throws IllegalStateException if already connected
      */
     fun connect() {
-        if (isConnected.get()) {
-            throw IllegalStateException("Already connected to signaling server")
+        if (isConnected.get() || webSocket != null) {
+            throw IllegalStateException("Already connected or connecting to signaling server")
         }
 
         Log.d(TAG, "Connecting to signaling server: $serverUrl")
@@ -87,6 +88,7 @@ class SignalingClient(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.e(TAG, "WebSocket failure: ${t.message}", t)
                 isConnected.set(false)
+                this@SignalingClient.webSocket = null
                 listener.onDisconnected("Connection failed: ${t.message}")
             }
 
@@ -98,6 +100,7 @@ class SignalingClient(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 Log.i(TAG, "WebSocket closed: $code - $reason")
                 isConnected.set(false)
+                this@SignalingClient.webSocket = null
                 listener.onDisconnected(reason)
             }
         })

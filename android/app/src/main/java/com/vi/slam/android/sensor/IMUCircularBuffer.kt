@@ -40,6 +40,12 @@ class IMUCircularBuffer(
         }
     }
 
+    init {
+        require(capacitySamples > 0) {
+            "capacitySamples must be positive, got $capacitySamples"
+        }
+    }
+
     private val buffer = arrayOfNulls<IMUSample>(capacitySamples)
     private var writeIndex = 0
     private var size = 0
