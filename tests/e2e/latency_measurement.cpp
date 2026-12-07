@@ -92,10 +92,11 @@ double LatencyMeasurement::calculatePercentile(double percentile) const {
         return 0.0;
     }
 
+    double clamped = std::clamp(percentile, 0.0, 1.0);
     std::vector<double> sorted = latencies_;
     std::sort(sorted.begin(), sorted.end());
 
-    double index = percentile * (sorted.size() - 1);
+    double index = clamped * (sorted.size() - 1);
     size_t lowerIndex = static_cast<size_t>(index);
     size_t upperIndex = lowerIndex + 1;
 

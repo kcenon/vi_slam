@@ -116,11 +116,21 @@ nav_msgs::Odometry ROSPublisher::toOdometry(const Pose6DoF& pose) const {
             msg.twist.twist.linear.y = velocity.y();
             msg.twist.twist.linear.z = velocity.z();
 
-            // Angular velocity computation would require quaternion differentiation
-            // For simplicity, set to zero (can be enhanced later)
-            msg.twist.twist.angular.x = 0.0;
-            msg.twist.twist.angular.y = 0.0;
-            msg.twist.twist.angular.z = 0.0;
+            // Angular velocity via shortest-arc quaternion differentiation
+            Eigen::Vector3d angularVelocity = Eigen::Vector3d::Zero();
+            if (previousPose_.orientation.norm() > 1e-9 && pose.orientation.norm() > 1e-9) {
+                Eigen::Quaterniond qPrev = previousPose_.orientation.normalized();
+                Eigen::Quaterniond qCurr = pose.orientation.normalized();
+                Eigen::Quaterniond dq = qPrev.conjugate() * qCurr;
+                if (dq.w() < 0.0) {
+                    dq.coeffs() = -dq.coeffs();
+                }
+                Eigen::AngleAxisd aa(dq);
+                angularVelocity = (aa.angle() / dt) * aa.axis();
+            }
+            msg.twist.twist.angular.x = angularVelocity.x();
+            msg.twist.twist.angular.y = angularVelocity.y();
+            msg.twist.twist.angular.z = angularVelocity.z();
         }
     }
 

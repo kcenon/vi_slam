@@ -43,6 +43,7 @@ public:
 
         config_ = config;
         vocabPath_ = vocabPath;
+        orb_ = cv::ORB::create(config_.nFeatures > 0 ? config_.nFeatures : 1000);
         initialized_ = true;
         trackingState_ = TrackingState::NOT_INITIALIZED;
         return true;
@@ -73,10 +74,12 @@ public:
                 gray = image;
             }
 
-            cv::Ptr<cv::ORB> orb = cv::ORB::create(config_.nFeatures);
+            if (!orb_) {
+                orb_ = cv::ORB::create(config_.nFeatures > 0 ? config_.nFeatures : 1000);
+            }
             std::vector<cv::KeyPoint> keypoints;
             cv::Mat descriptors;
-            orb->detectAndCompute(gray, cv::noArray(), keypoints, descriptors);
+            orb_->detectAndCompute(gray, cv::noArray(), keypoints, descriptors);
 
             trackedPoints_ = static_cast<int>(keypoints.size());
 
@@ -168,6 +171,7 @@ private:
     int frameCount_;
     std::string vocabPath_;
     ORBSLAM3Config config_;
+    cv::Ptr<cv::ORB> orb_;
 };
 
 ORBSLAM3Adapter::ORBSLAM3Adapter()
@@ -289,7 +293,7 @@ void ORBSLAM3Adapter::processImage(const cv::Mat& image, int64_t timestampNs) {
         R << Tcw[0], Tcw[1], Tcw[2],
              Tcw[4], Tcw[5], Tcw[6],
              Tcw[8], Tcw[9], Tcw[10];
-        pose.orientation = Eigen::Quaterniond(R);
+        pose.orientation = Eigen::Quaterniond(R).normalized();
 
         updatePose(pose);
 

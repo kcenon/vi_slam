@@ -227,14 +227,21 @@ void Visualizer::setupViewport() {
 void Visualizer::calculateFrameTiming() {
     auto now = std::chrono::steady_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(now - lastFrameTime_);
-    frameTime_ = duration.count() / 1000.0;  // Convert to milliseconds
-    fps_ = (frameTime_ > 0.0) ? 1000.0 / frameTime_ : 0.0;
+    double frameTimeMs = duration.count() / 1000.0;  // Convert to milliseconds
+    double fps = (frameTimeMs > 0.0) ? 1000.0 / frameTimeMs : 0.0;
     lastFrameTime_ = now;
 
     // Simple CPU usage estimation based on frame time vs target frame time
-    double targetFrameTime = 1000.0 / config_.targetFPS;
-    cpuUsage_ = (frameTime_ / targetFrameTime) * 100.0;
-    cpuUsage_ = std::min(cpuUsage_, 100.0);  // Cap at 100%
+    double cpuUsage = 0.0;
+    if (config_.targetFPS > 0) {
+        double targetFrameTime = 1000.0 / config_.targetFPS;
+        cpuUsage = std::min((frameTimeMs / targetFrameTime) * 100.0, 100.0);
+    }
+
+    std::lock_guard<std::mutex> lock(dataMutex_);
+    frameTime_ = frameTimeMs;
+    fps_ = fps;
+    cpuUsage_ = cpuUsage;
 }
 
 }  // namespace visualizer

@@ -109,11 +109,21 @@ std::string ZMQPublisher::toJSON(const Pose6DoF& pose) const {
             j["velocity"]["linear"]["y"] = velocity.y();
             j["velocity"]["linear"]["z"] = velocity.z();
 
-            // Angular velocity computation would require quaternion differentiation
-            // For simplicity, set to zero (can be enhanced later)
-            j["velocity"]["angular"]["x"] = 0.0;
-            j["velocity"]["angular"]["y"] = 0.0;
-            j["velocity"]["angular"]["z"] = 0.0;
+            // Angular velocity via shortest-arc quaternion differentiation
+            Eigen::Vector3d angularVelocity = Eigen::Vector3d::Zero();
+            if (previousPose_.orientation.norm() > 1e-9 && pose.orientation.norm() > 1e-9) {
+                Eigen::Quaterniond qPrev = previousPose_.orientation.normalized();
+                Eigen::Quaterniond qCurr = pose.orientation.normalized();
+                Eigen::Quaterniond dq = qPrev.conjugate() * qCurr;
+                if (dq.w() < 0.0) {
+                    dq.coeffs() = -dq.coeffs();
+                }
+                Eigen::AngleAxisd aa(dq);
+                angularVelocity = (aa.angle() / dt) * aa.axis();
+            }
+            j["velocity"]["angular"]["x"] = angularVelocity.x();
+            j["velocity"]["angular"]["y"] = angularVelocity.y();
+            j["velocity"]["angular"]["z"] = angularVelocity.z();
         } else {
             // Zero velocity if dt is invalid
             j["velocity"]["linear"]["x"] = 0.0;
