@@ -187,3 +187,25 @@ jobs:
       run: |
         cd android
         ./gradlew ktlintCheck || true
+
+  test-python:
+    name: Test Python Signaling Server
+    runs-on: ubuntu-22.04
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install websockets pytest pytest-asyncio
+
+    - name: Run signaling server tests
+      run: |
+        cd pc_client/python
+        pytest -v test_signaling_server.py

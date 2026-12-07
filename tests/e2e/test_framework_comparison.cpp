@@ -67,15 +67,15 @@ int main() {
     std::vector<SLAMFrameworkType> frameworks = {
         SLAMFrameworkType::ORB_SLAM3,
         SLAMFrameworkType::VINS_MONO,
-        SLAMFrameworkType::OPENVINS
-        // SLAMFrameworkType::BASALT  // Add when available
+        SLAMFrameworkType::OPENVINS,
+        SLAMFrameworkType::BASALT
     };
 
     std::map<SLAMFrameworkType, std::string> frameworkNames = {
         {SLAMFrameworkType::ORB_SLAM3, "ORB-SLAM3"},
         {SLAMFrameworkType::VINS_MONO, "VINS-Mono"},
-        {SLAMFrameworkType::OPENVINS, "OpenVINS"}
-        // {SLAMFrameworkType::BASALT, "Basalt"}
+        {SLAMFrameworkType::OPENVINS, "OpenVINS"},
+        {SLAMFrameworkType::BASALT, "Basalt"}
     };
 
     // Create test fixture

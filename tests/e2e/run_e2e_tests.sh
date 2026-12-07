@@ -44,7 +44,6 @@ run_test() {
     local test_name=$1
     local test_executable=$2
     shift 2
-    local test_args="$@"
 
     TOTAL_TESTS=$((TOTAL_TESTS + 1))
 
@@ -54,7 +53,7 @@ run_test() {
 
     local log_file="${RESULTS_DIR}/${test_name}_${TIMESTAMP}.log"
 
-    if ${test_executable} ${test_args} > "${log_file}" 2>&1; then
+    if "${test_executable}" "$@" > "${log_file}" 2>&1; then
         echo -e "${GREEN}✓ PASS${NC}: ${test_name}"
         PASSED_TESTS=$((PASSED_TESTS + 1))
         return 0
@@ -118,13 +117,13 @@ echo ""
 
 # Test 1: Basic Streaming
 if [ "$RUN_BASIC" = true ]; then
-    run_test "basic_streaming" "${BUILD_DIR}/tests/e2e/test_basic_streaming"
+    run_test "basic_streaming" "${BUILD_DIR}/tests/e2e/test_basic_streaming" || true
 fi
 
 # Test 2: EuRoC Benchmark (conditional)
 if [ "$RUN_EUROC" = true ]; then
     if [ -n "$EUROC_PATH" ]; then
-        run_test "euroc_benchmark" "${BUILD_DIR}/tests/e2e/test_euroc_benchmark" "${EUROC_PATH}"
+        run_test "euroc_benchmark" "${BUILD_DIR}/tests/e2e/test_euroc_benchmark" "${EUROC_PATH}" || true
     else
         echo -e "${YELLOW}⊘ SKIP${NC}: euroc_benchmark (no dataset path provided)"
         echo "  Use --euroc-path <path> to enable this test"
@@ -133,7 +132,7 @@ fi
 
 # Test 3: Framework Comparison
 if [ "$RUN_FRAMEWORK" = true ]; then
-    run_test "framework_comparison" "${BUILD_DIR}/tests/e2e/test_framework_comparison"
+    run_test "framework_comparison" "${BUILD_DIR}/tests/e2e/test_framework_comparison" || true
 fi
 
 # Test 4: Stability (long-running, optional)
@@ -142,7 +141,7 @@ if [ "$RUN_STABILITY" = true ]; then
     read -p "Continue? (y/N): " -n 1 -r
     echo
     if [[ $REPLY =~ ^[Yy]$ ]]; then
-        run_test "stability" "${BUILD_DIR}/tests/e2e/test_stability"
+        run_test "stability" "${BUILD_DIR}/tests/e2e/test_stability" || true
     else
         echo -e "${YELLOW}⊘ SKIP${NC}: stability (user canceled)"
     fi
