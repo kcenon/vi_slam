@@ -74,8 +74,11 @@ int main() {
         std::cout << "Pose callback invoked at timestamp: " << pose.timestampNs << std::endl;
     });
 
-    engine.setStatusCallback([&statusCallbackInvoked](TrackingStatus status) {
+    engine.setStatusCallback([&statusCallbackInvoked, &engine](TrackingStatus status) {
         statusCallbackInvoked = true;
+        // Verify re-entrant calls into SLAMEngine do not deadlock
+        TrackingStatus queriedStatus = engine.getStatus();
+        (void)queriedStatus;
         std::cout << "Status callback invoked: " << static_cast<int>(status) << std::endl;
     });
 
@@ -109,13 +112,25 @@ int main() {
     status = engine.getStatus();
     std::cout << "PASS: Reset successful" << std::endl;
 
-    // Test 12: Framework switching
-    bool switchSuccess = engine.selectFramework(SLAMFrameworkType::VINS_MONO);
-    if (!switchSuccess) {
-        std::cerr << "FAIL: Framework switching failed" << std::endl;
-        return 1;
+    // Test 12: Framework switching across all supported adapters
+    const SLAMFrameworkType frameworks[] = {
+        SLAMFrameworkType::OPENVINS,
+        SLAMFrameworkType::ORB_SLAM3,
+        SLAMFrameworkType::BASALT,
+        SLAMFrameworkType::VINS_MONO
+    };
+    for (SLAMFrameworkType fw : frameworks) {
+        if (!engine.selectFramework(fw)) {
+            std::cerr << "FAIL: Framework switching failed for type "
+                      << static_cast<int>(fw) << std::endl;
+            return 1;
+        }
+        if (engine.getCurrentFramework() != fw) {
+            std::cerr << "FAIL: Current framework mismatch after switching" << std::endl;
+            return 1;
+        }
     }
-    std::cout << "PASS: Framework switching successful" << std::endl;
+    std::cout << "PASS: Framework switching across all 4 adapters successful" << std::endl;
 
     // Test 13: Shutdown
     engine.shutdown();

@@ -69,10 +69,7 @@ TEST_F(ROSPublisherTest, PublishValidPose) {
     pose.position[0] = 1.0;
     pose.position[1] = 2.0;
     pose.position[2] = 3.0;
-    pose.orientation[0] = 1.0;  // qw
-    pose.orientation[1] = 0.0;  // qx
-    pose.orientation[2] = 0.0;  // qy
-    pose.orientation[3] = 0.0;  // qz
+    pose.orientation = Eigen::Quaterniond::Identity();
     pose.valid = true;
 
     // Should not throw
@@ -103,7 +100,7 @@ TEST_F(ROSPublisherTest, AccumulatePath) {
         pose.position[0] = i * 1.0;
         pose.position[1] = i * 2.0;
         pose.position[2] = i * 3.0;
-        pose.orientation[0] = 1.0;
+        pose.orientation = Eigen::Quaterniond::Identity();
         pose.valid = true;
 
         publisher.publishPose(pose);

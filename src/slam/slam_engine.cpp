@@ -1,6 +1,9 @@
 #include "slam/slam_engine.hpp"
 #include "common/logging.hpp"
 #include "slam/adapters/vins_mono_adapter.hpp"
+#include "slam/adapters/openvins_adapter.hpp"
+#include "slam/adapters/orbslam3_adapter.hpp"
+#include "slam/adapters/basalt_adapter.hpp"
 #include <stdexcept>
 
 namespace vi_slam {
@@ -31,7 +34,9 @@ bool SLAMEngine::selectFramework(SLAMFrameworkType type) {
     // Shutdown current framework if exists
     if (framework_) {
         framework_->shutdown();
+        framework_.reset();
     }
+    initialized_ = false;
 
     // Create new framework
     framework_ = createFramework(type);
@@ -41,7 +46,6 @@ bool SLAMEngine::selectFramework(SLAMFrameworkType type) {
     }
 
     currentType_ = type;
-    initialized_ = false;
 
     LOG_INFO("SLAMEngine", "Framework selected: {}", static_cast<int>(type));
     return true;
@@ -92,29 +96,35 @@ bool SLAMEngine::loadCalibration(const std::string& calibPath) {
 }
 
 void SLAMEngine::processImage(const cv::Mat& image, int64_t timestampNs) {
-    std::lock_guard<std::mutex> lock(frameworkMutex_);
-
-    if (!framework_) {
-        LOG_ERROR("SLAMEngine", "No framework available for image processing");
-        return;
-    }
-
-    if (!initialized_) {
-        LOG_WARN("SLAMEngine", "Framework not initialized");
-        return;
-    }
-
-    // Process image through current framework
-    framework_->processImage(image, timestampNs);
-
-    // Invoke callbacks if pose available
     Pose6DoF pose;
-    if (framework_->getPose(pose) && pose.valid) {
+    bool hasValidPose = false;
+    TrackingStatus status = TrackingStatus::UNINITIALIZED;
+
+    {
+        std::lock_guard<std::mutex> lock(frameworkMutex_);
+
+        if (!framework_) {
+            LOG_ERROR("SLAMEngine", "No framework available for image processing");
+            return;
+        }
+
+        if (!initialized_) {
+            LOG_WARN("SLAMEngine", "Framework not initialized");
+            return;
+        }
+
+        // Process image through current framework
+        framework_->processImage(image, timestampNs);
+
+        hasValidPose = framework_->getPose(pose) && pose.valid;
+        status = framework_->getStatus();
+    }
+
+    // Invoke callbacks outside frameworkMutex_ to prevent deadlocks
+    if (hasValidPose) {
         invokePoseCallback(pose);
     }
 
-    // Invoke status callback
-    TrackingStatus status = framework_->getStatus();
     invokeStatusCallback(status);
 }
 
@@ -165,30 +175,34 @@ std::vector<MapPoint> SLAMEngine::getMapPoints() const {
 }
 
 void SLAMEngine::reset() {
-    std::lock_guard<std::mutex> lock(frameworkMutex_);
+    {
+        std::lock_guard<std::mutex> lock(frameworkMutex_);
 
-    if (!framework_) {
-        LOG_WARN("SLAMEngine", "No framework to reset");
-        return;
+        if (!framework_) {
+            LOG_WARN("SLAMEngine", "No framework to reset");
+            return;
+        }
+
+        framework_->reset();
     }
 
-    framework_->reset();
     invokeStatusCallback(TrackingStatus::INITIALIZING);
-
     LOG_INFO("SLAMEngine", "SLAMEngine reset");
 }
 
 void SLAMEngine::shutdown() {
-    std::lock_guard<std::mutex> lock(frameworkMutex_);
+    {
+        std::lock_guard<std::mutex> lock(frameworkMutex_);
 
-    if (framework_) {
-        framework_->shutdown();
-        framework_.reset();
+        if (framework_) {
+            framework_->shutdown();
+            framework_.reset();
+        }
+
+        initialized_ = false;
     }
 
-    initialized_ = false;
     invokeStatusCallback(TrackingStatus::UNINITIALIZED);
-
     LOG_INFO("SLAMEngine", "SLAMEngine shut down");
 }
 
@@ -211,16 +225,16 @@ std::unique_ptr<ISLAMFramework> SLAMEngine::createFramework(SLAMFrameworkType ty
             return std::make_unique<VINSMonoAdapter>();
 
         case SLAMFrameworkType::OPENVINS:
-            LOG_WARN("SLAMEngine", "OpenVINS adapter not yet implemented");
-            return nullptr;
+            LOG_INFO("SLAMEngine", "Creating OpenVINS adapter");
+            return std::make_unique<OpenVINSAdapter>();
 
         case SLAMFrameworkType::ORB_SLAM3:
-            LOG_WARN("SLAMEngine", "ORB-SLAM3 adapter not yet implemented");
-            return nullptr;
+            LOG_INFO("SLAMEngine", "Creating ORB-SLAM3 adapter");
+            return std::make_unique<ORBSLAM3Adapter>();
 
         case SLAMFrameworkType::BASALT:
-            LOG_WARN("SLAMEngine", "Basalt adapter not yet implemented");
-            return nullptr;
+            LOG_INFO("SLAMEngine", "Creating Basalt adapter");
+            return std::make_unique<BasaltAdapter>();
 
         default:
             LOG_ERROR("SLAMEngine", "Unknown framework type");
@@ -229,32 +243,40 @@ std::unique_ptr<ISLAMFramework> SLAMEngine::createFramework(SLAMFrameworkType ty
 }
 
 void SLAMEngine::invokePoseCallback(const Pose6DoF& pose) {
-    std::lock_guard<std::mutex> lock(callbackMutex_);
-
-    if (poseCallback_) {
-        poseCallback_(pose);
-    }
+    PoseCallback cb;
+    {
+        std::lock_guard<std::mutex> lock(callbackMutex_);
+        cb = poseCallback_;
 
 #ifdef ENABLE_ROS
-    // Publish to ROS if enabled
-    if (rosPublisher_) {
-        rosPublisher_->publishPose(pose);
-    }
+        // Publish to ROS if enabled
+        if (rosPublisher_) {
+            rosPublisher_->publishPose(pose);
+        }
 #endif
 
 #ifdef ENABLE_ZMQ
-    // Publish to ZMQ if enabled
-    if (zmqPublisher_) {
-        zmqPublisher_->publishPose(pose);
-    }
+        // Publish to ZMQ if enabled
+        if (zmqPublisher_) {
+            zmqPublisher_->publishPose(pose);
+        }
 #endif
+    }
+
+    if (cb) {
+        cb(pose);
+    }
 }
 
 void SLAMEngine::invokeStatusCallback(TrackingStatus status) {
-    std::lock_guard<std::mutex> lock(callbackMutex_);
+    StatusCallback cb;
+    {
+        std::lock_guard<std::mutex> lock(callbackMutex_);
+        cb = statusCallback_;
+    }
 
-    if (statusCallback_) {
-        statusCallback_(status);
+    if (cb) {
+        cb(status);
     }
 }
 

@@ -136,9 +136,6 @@ void VINSMonoAdapter::processIMU(const IMUSample& imu) {
             imuBuffer_.pop_front();
         }
     }
-
-    // Feed IMU to estimator
-    estimator_->feedIMU(imu);
 }
 
 bool VINSMonoAdapter::getPose(Pose6DoF& pose) const {
@@ -148,8 +145,7 @@ bool VINSMonoAdapter::getPose(Pose6DoF& pose) const {
 }
 
 TrackingStatus VINSMonoAdapter::getStatus() const {
-    std::lock_guard<std::mutex> lock(statusMutex_);
-    return status_;
+    return status_.load();
 }
 
 std::vector<MapPoint> VINSMonoAdapter::getMapPoints() const {

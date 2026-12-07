@@ -66,10 +66,7 @@ TEST_F(ZMQPublisherTest, PublishValidPose) {
     pose.position[0] = 1.5;
     pose.position[1] = 2.5;
     pose.position[2] = 3.5;
-    pose.orientation[0] = 1.0;  // qw
-    pose.orientation[1] = 0.0;  // qx
-    pose.orientation[2] = 0.0;  // qy
-    pose.orientation[3] = 0.0;  // qz
+    pose.orientation = Eigen::Quaterniond::Identity();
     pose.valid = true;
 
     // Should succeed
@@ -109,10 +106,7 @@ TEST_F(ZMQPublisherTest, JSONFormat) {
     pose.position[0] = 1.5;
     pose.position[1] = 2.5;
     pose.position[2] = 3.5;
-    pose.orientation[0] = 0.707;  // qw
-    pose.orientation[1] = 0.707;  // qx
-    pose.orientation[2] = 0.0;    // qy
-    pose.orientation[3] = 0.0;    // qz
+    pose.orientation = Eigen::Quaterniond(0.707, 0.707, 0.0, 0.0);  // qw, qx, qy, qz
     pose.valid = true;
 
     EXPECT_TRUE(publisher.publishPose(pose));
@@ -171,7 +165,7 @@ TEST_F(ZMQPublisherTest, VelocityComputation) {
     pose1.position[0] = 0.0;
     pose1.position[1] = 0.0;
     pose1.position[2] = 0.0;
-    pose1.orientation[0] = 1.0;
+    pose1.orientation = Eigen::Quaterniond::Identity();
     pose1.valid = true;
 
     EXPECT_TRUE(publisher.publishPose(pose1));
@@ -190,7 +184,7 @@ TEST_F(ZMQPublisherTest, VelocityComputation) {
     pose2.position[0] = 1.0;
     pose2.position[1] = 0.0;
     pose2.position[2] = 0.0;
-    pose2.orientation[0] = 1.0;
+    pose2.orientation = Eigen::Quaterniond::Identity();
     pose2.valid = true;
 
     EXPECT_TRUE(publisher.publishPose(pose2));
@@ -219,7 +213,7 @@ TEST_F(ZMQPublisherTest, LatencyTracking) {
         Pose6DoF pose;
         pose.timestampNs = (i + 1) * 1000000000;
         pose.position[0] = i * 0.1;
-        pose.orientation[0] = 1.0;
+        pose.orientation = Eigen::Quaterniond::Identity();
         pose.valid = true;
 
         EXPECT_TRUE(publisher.publishPose(pose));
@@ -272,7 +266,7 @@ TEST_F(ZMQPublisherTest, HighFrequencyPublish) {
         pose.timestampNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::high_resolution_clock::now().time_since_epoch()).count();
         pose.position[0] = i * 0.01;
-        pose.orientation[0] = 1.0;
+        pose.orientation = Eigen::Quaterniond::Identity();
         pose.valid = true;
 
         EXPECT_TRUE(publisher.publishPose(pose));

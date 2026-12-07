@@ -246,7 +246,7 @@ void OpenVINSAdapter::processImage(const cv::Mat& image, int64_t timestampNs) {
         return;
     }
 
-    processIMUQueue();
+    processIMUQueue(timestampNs);
 
     vioManager_->feedImage(image, timestampNs);
     lastImageTimestampNs_ = timestampNs;
@@ -300,8 +300,6 @@ void OpenVINSAdapter::processIMU(const IMUSample& imu) {
             imuBuffer_.pop_front();
         }
     }
-
-    vioManager_->feedIMU(imu);
 }
 
 bool OpenVINSAdapter::getPose(Pose6DoF& pose) const {
@@ -489,13 +487,13 @@ void OpenVINSAdapter::updatePose(const Pose6DoF& pose) {
     latestPose_ = pose;
 }
 
-void OpenVINSAdapter::processIMUQueue() {
+void OpenVINSAdapter::processIMUQueue(int64_t upToTimestampNs) {
     std::lock_guard<std::mutex> lock(imuMutex_);
 
     while (!imuBuffer_.empty()) {
         const IMUSample& imu = imuBuffer_.front();
 
-        if (lastImageTimestampNs_ > 0 && imu.timestampNs > lastImageTimestampNs_) {
+        if (upToTimestampNs > 0 && imu.timestampNs > upToTimestampNs) {
             break;
         }
 

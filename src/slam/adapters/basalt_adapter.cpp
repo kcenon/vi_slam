@@ -225,7 +225,7 @@ void BasaltAdapter::processImage(const cv::Mat& image, int64_t timestampNs) {
         return;
     }
 
-    processIMUQueue();
+    processIMUQueue(timestampNs);
 
     vioSystem_->feedImage(image, timestampNs);
     lastImageTimestampNs_ = timestampNs;
@@ -280,8 +280,6 @@ void BasaltAdapter::processIMU(const IMUSample& imu) {
             imuBuffer_.pop_front();
         }
     }
-
-    vioSystem_->feedIMU(imu);
 }
 
 bool BasaltAdapter::getPose(Pose6DoF& pose) const {
@@ -576,13 +574,13 @@ void BasaltAdapter::updatePose(const Pose6DoF& pose) {
     latestPose_ = pose;
 }
 
-void BasaltAdapter::processIMUQueue() {
+void BasaltAdapter::processIMUQueue(int64_t upToTimestampNs) {
     std::lock_guard<std::mutex> lock(imuMutex_);
 
     while (!imuBuffer_.empty()) {
         const IMUSample& imu = imuBuffer_.front();
 
-        if (lastImageTimestampNs_ > 0 && imu.timestampNs > lastImageTimestampNs_) {
+        if (upToTimestampNs > 0 && imu.timestampNs > upToTimestampNs) {
             break;
         }
 

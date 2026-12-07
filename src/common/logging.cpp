@@ -6,6 +6,7 @@
 #include "common/logging.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -125,8 +126,10 @@ public:
             return;
         }
 
+        const char* safeModule = module ? module : "Unknown";
+
         // Check if module is enabled
-        if (disabledModules_.find(module) != disabledModules_.end()) {
+        if (disabledModules_.find(safeModule) != disabledModules_.end()) {
             return;
         }
 
@@ -173,7 +176,8 @@ public:
             localtime_r(&time, &tm_buf);
 #endif
             oss << std::put_time(&tm_buf, "%Y-%m-%d %H:%M:%S") << "."
-                << std::setfill('0') << std::setw(3) << ms.count() << " ";
+                << std::setfill('0') << std::setw(3) << ms.count()
+                << std::setfill(' ') << " ";
         }
 
         // Thread ID
@@ -190,7 +194,7 @@ public:
 
         // Module
         if (config_.showModule) {
-            oss << "[" << module << "] ";
+            oss << "[" << safeModule << "] ";
         }
 
         // Message
@@ -276,7 +280,9 @@ void Logger::fatal(const char* module, const std::string& message) {
 
 namespace detail {
 
-std::string formatMessage(const char* fmt) { return std::string(fmt); }
+std::string formatMessage(const char* fmt) {
+    return fmt ? std::string(fmt) : std::string();
+}
 
 }  // namespace detail
 

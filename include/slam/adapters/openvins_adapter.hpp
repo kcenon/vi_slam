@@ -143,7 +143,7 @@ private:
     bool parseYamlConfig(const std::string& configPath);
     void updateStatus(TrackingStatus newStatus);
     void updatePose(const Pose6DoF& pose);
-    void processIMUQueue();
+    void processIMUQueue(int64_t upToTimestampNs);
     bool checkImuInitialization(int64_t imageTimestampNs);
     void logStatus(const std::string& message) const;
     void logError(const std::string& message) const;

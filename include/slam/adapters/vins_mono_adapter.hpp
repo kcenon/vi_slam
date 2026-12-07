@@ -7,6 +7,7 @@
  */
 
 #include "slam/i_slam_framework.hpp"
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <deque>
@@ -55,7 +56,7 @@ private:
     std::unique_ptr<VINSMonoEstimator> estimator_;
 
     // State management
-    TrackingStatus status_;
+    std::atomic<TrackingStatus> status_;
     mutable std::mutex statusMutex_;
 
     // Latest pose
@@ -69,7 +70,7 @@ private:
     // Configuration
     std::string configPath_;
     std::string calibPath_;
-    bool initialized_;
+    std::atomic<bool> initialized_;
 
     // Helper methods
     bool loadConfiguration(const std::string& configPath);

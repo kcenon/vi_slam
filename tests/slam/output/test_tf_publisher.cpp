@@ -75,10 +75,7 @@ TEST_F(TFPublisherTest, PublishDynamicTransforms) {
     pose.position[0] = 1.0;
     pose.position[1] = 2.0;
     pose.position[2] = 3.0;
-    pose.orientation[0] = 1.0;  // qw
-    pose.orientation[1] = 0.0;  // qx
-    pose.orientation[2] = 0.0;  // qy
-    pose.orientation[3] = 0.0;  // qz
+    pose.orientation = Eigen::Quaterniond::Identity();
     pose.valid = true;
 
     // Should not throw
@@ -107,10 +104,7 @@ TEST_F(TFPublisherTest, UpdateMapToOdomTransform) {
     correction.position[0] = 0.1;
     correction.position[1] = 0.2;
     correction.position[2] = 0.3;
-    correction.orientation[0] = 0.9239;  // qw (small rotation)
-    correction.orientation[1] = 0.3827;  // qx
-    correction.orientation[2] = 0.0;     // qy
-    correction.orientation[3] = 0.0;     // qz
+    correction.orientation = Eigen::Quaterniond(0.9239, 0.3827, 0.0, 0.0);  // small rotation
     correction.valid = true;
 
     // Should not throw
@@ -126,10 +120,7 @@ TEST_F(TFPublisherTest, PublishAfterMapCorrection) {
     correction.position[0] = 0.5;
     correction.position[1] = 0.0;
     correction.position[2] = 0.0;
-    correction.orientation[0] = 1.0;
-    correction.orientation[1] = 0.0;
-    correction.orientation[2] = 0.0;
-    correction.orientation[3] = 0.0;
+    correction.orientation = Eigen::Quaterniond::Identity();
     correction.valid = true;
 
     publisher.updateMapToOdomTransform(correction);
@@ -140,10 +131,7 @@ TEST_F(TFPublisherTest, PublishAfterMapCorrection) {
     pose.position[0] = 1.0;
     pose.position[1] = 0.0;
     pose.position[2] = 0.0;
-    pose.orientation[0] = 1.0;
-    pose.orientation[1] = 0.0;
-    pose.orientation[2] = 0.0;
-    pose.orientation[3] = 0.0;
+    pose.orientation = Eigen::Quaterniond::Identity();
     pose.valid = true;
 
     EXPECT_NO_THROW(publisher.publishDynamicTransforms(pose));
@@ -165,10 +153,7 @@ TEST_F(TFPublisherTest, CustomCalibration) {
     pose.position[0] = 0.0;
     pose.position[1] = 0.0;
     pose.position[2] = 0.0;
-    pose.orientation[0] = 1.0;
-    pose.orientation[1] = 0.0;
-    pose.orientation[2] = 0.0;
-    pose.orientation[3] = 0.0;
+    pose.orientation = Eigen::Quaterniond::Identity();
     pose.valid = true;
 
     EXPECT_NO_THROW(publisher.publishDynamicTransforms(pose));
@@ -186,10 +171,7 @@ TEST_F(TFPublisherTest, MultiplePosePublish) {
         pose.position[0] = i * 0.1;
         pose.position[1] = i * 0.05;
         pose.position[2] = 0.0;
-        pose.orientation[0] = 1.0;
-        pose.orientation[1] = 0.0;
-        pose.orientation[2] = 0.0;
-        pose.orientation[3] = 0.0;
+        pose.orientation = Eigen::Quaterniond::Identity();
         pose.valid = true;
 
         EXPECT_NO_THROW(publisher.publishDynamicTransforms(pose));

@@ -38,8 +38,9 @@ bool TrajectoryExporter::exportTUM(const std::string& filepath,
              << "\n";
     }
 
+    bool ok = file.good();
     file.close();
-    return true;
+    return ok && !file.fail();
 }
 
 bool TrajectoryExporter::exportKITTI(const std::string& filepath,
@@ -57,8 +58,11 @@ bool TrajectoryExporter::exportKITTI(const std::string& filepath,
             continue;  // Skip invalid poses
         }
 
-        // Convert quaternion to rotation matrix using Eigen
-        Eigen::Matrix3d R = pose.orientation.normalized().toRotationMatrix();
+        // Convert quaternion to rotation matrix using Eigen (guard zero-norm)
+        Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
+        if (pose.orientation.norm() > 1e-9) {
+            R = pose.orientation.normalized().toRotationMatrix();
+        }
 
         // KITTI format: r11 r12 r13 tx r21 r22 r23 ty r31 r32 r33 tz
         // 3x4 transformation matrix [R|t] in row-major order
@@ -68,8 +72,9 @@ bool TrajectoryExporter::exportKITTI(const std::string& filepath,
              << "\n";
     }
 
+    bool ok = file.good();
     file.close();
-    return true;
+    return ok && !file.fail();
 }
 
 void TrajectoryExporter::quaternionToRotationMatrix(double qw, double qx, double qy, double qz,

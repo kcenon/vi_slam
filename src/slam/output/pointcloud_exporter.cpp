@@ -34,8 +34,9 @@ bool PointCloudExporter::exportPLY(const std::string& filepath,
              << static_cast<int>(point.color(2)) << "\n";
     }
 
+    bool ok = file.good();
     file.close();
-    return true;
+    return ok && !file.fail();
 }
 
 bool PointCloudExporter::exportPLYBinary(const std::string& filepath,
@@ -79,8 +80,9 @@ bool PointCloudExporter::exportPLYBinary(const std::string& filepath,
         file.write(reinterpret_cast<const char*>(&b), sizeof(uint8_t));
     }
 
+    bool ok = file.good();
     file.close();
-    return true;
+    return ok && !file.fail();
 }
 
 }  // namespace output

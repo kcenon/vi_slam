@@ -51,10 +51,7 @@ int main() {
         pose.position[0] = static_cast<double>(i);
         pose.position[1] = 0.0;
         pose.position[2] = 0.0;
-        pose.orientation[0] = 1.0;
-        pose.orientation[1] = 0.0;
-        pose.orientation[2] = 0.0;
-        pose.orientation[3] = 0.0;
+        pose.orientation = Eigen::Quaterniond::Identity();
         pose.valid = true;
         trajectory.push_back(pose);
     }
@@ -81,10 +78,7 @@ int main() {
     currentPose.position[0] = 5.0;
     currentPose.position[1] = 2.0;
     currentPose.position[2] = 1.0;
-    currentPose.orientation[0] = 1.0;
-    currentPose.orientation[1] = 0.0;
-    currentPose.orientation[2] = 0.0;
-    currentPose.orientation[3] = 0.0;
+    currentPose.orientation = Eigen::Quaterniond::Identity();
     currentPose.valid = true;
     visualizer.updateCurrentPose(currentPose);
     std::cout << "PASS: Current pose updated" << std::endl;

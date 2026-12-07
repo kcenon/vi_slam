@@ -17,6 +17,8 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 namespace vi_slam {
 
@@ -170,18 +172,27 @@ std::string formatMessage(const char* fmt);
 
 template <typename T, typename... Args>
 std::string formatMessage(const char* fmt, T&& arg, Args&&... args) {
+    if (!fmt) {
+        return {};
+    }
+
     std::string result;
     const char* pos = fmt;
 
     while (*pos) {
         if (*pos == '{' && *(pos + 1) == '}') {
             // Found placeholder, insert argument
-            if constexpr (std::is_same_v<std::decay_t<T>, std::string>) {
+            using DecayedT = std::decay_t<T>;
+            if constexpr (std::is_same_v<DecayedT, std::string>) {
                 result += arg;
-            } else if constexpr (std::is_same_v<std::decay_t<T>, const char*> ||
-                                 std::is_same_v<std::decay_t<T>, char*>) {
-                result += arg;
-            } else if constexpr (std::is_arithmetic_v<std::decay_t<T>>) {
+            } else if constexpr (std::is_same_v<DecayedT, std::string_view>) {
+                result.append(arg.data(), arg.size());
+            } else if constexpr (std::is_same_v<DecayedT, const char*> ||
+                                 std::is_same_v<DecayedT, char*>) {
+                result += (arg ? arg : "(null)");
+            } else if constexpr (std::is_same_v<DecayedT, bool>) {
+                result += (arg ? "true" : "false");
+            } else if constexpr (std::is_arithmetic_v<DecayedT>) {
                 result += std::to_string(arg);
             } else {
                 result += "<?>";
@@ -205,14 +216,14 @@ std::string formatMessage(const char* fmt, T&& arg, Args&&... args) {
  * @param ... Arguments to format
  */
 #ifdef NDEBUG
-#define LOG_DEBUG(module, fmt, ...) ((void)0)
+#define LOG_DEBUG(module, ...) ((void)0)
 #else
-#define LOG_DEBUG(module, fmt, ...)                                  \
+#define LOG_DEBUG(module, ...)                                       \
     do {                                                             \
         if (vi_slam::Logger::instance().isLevelEnabled(              \
                 vi_slam::LogLevel::DEBUG)) {                         \
             vi_slam::Logger::instance().debug(                       \
-                module, vi_slam::detail::formatMessage(fmt, ##__VA_ARGS__)); \
+                module, vi_slam::detail::formatMessage(__VA_ARGS__)); \
         }                                                            \
     } while (0)
 #endif
@@ -220,48 +231,48 @@ std::string formatMessage(const char* fmt, T&& arg, Args&&... args) {
 /**
  * @brief Log at INFO level
  */
-#define LOG_INFO(module, fmt, ...)                                   \
+#define LOG_INFO(module, ...)                                        \
     do {                                                             \
         if (vi_slam::Logger::instance().isLevelEnabled(              \
                 vi_slam::LogLevel::INFO)) {                          \
             vi_slam::Logger::instance().info(                        \
-                module, vi_slam::detail::formatMessage(fmt, ##__VA_ARGS__)); \
+                module, vi_slam::detail::formatMessage(__VA_ARGS__)); \
         }                                                            \
     } while (0)
 
 /**
  * @brief Log at WARN level
  */
-#define LOG_WARN(module, fmt, ...)                                   \
+#define LOG_WARN(module, ...)                                        \
     do {                                                             \
         if (vi_slam::Logger::instance().isLevelEnabled(              \
                 vi_slam::LogLevel::WARN)) {                          \
             vi_slam::Logger::instance().warn(                        \
-                module, vi_slam::detail::formatMessage(fmt, ##__VA_ARGS__)); \
+                module, vi_slam::detail::formatMessage(__VA_ARGS__)); \
         }                                                            \
     } while (0)
 
 /**
  * @brief Log at ERROR level
  */
-#define LOG_ERROR(module, fmt, ...)                                  \
+#define LOG_ERROR(module, ...)                                       \
     do {                                                             \
         if (vi_slam::Logger::instance().isLevelEnabled(              \
                 vi_slam::LogLevel::ERROR)) {                         \
             vi_slam::Logger::instance().error(                       \
-                module, vi_slam::detail::formatMessage(fmt, ##__VA_ARGS__)); \
+                module, vi_slam::detail::formatMessage(__VA_ARGS__)); \
         }                                                            \
     } while (0)
 
 /**
  * @brief Log at FATAL level
  */
-#define LOG_FATAL(module, fmt, ...)                                  \
+#define LOG_FATAL(module, ...)                                       \
     do {                                                             \
         if (vi_slam::Logger::instance().isLevelEnabled(              \
                 vi_slam::LogLevel::FATAL)) {                         \
             vi_slam::Logger::instance().fatal(                       \
-                module, vi_slam::detail::formatMessage(fmt, ##__VA_ARGS__)); \
+                module, vi_slam::detail::formatMessage(__VA_ARGS__)); \
         }                                                            \
     } while (0)
 
