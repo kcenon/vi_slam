@@ -202,14 +202,19 @@ async def test_broadcast_to_room(server, mock_websocket):
         {"type": "register", "client_id": "client3", "room_id": "test_room"},
     )
 
+    # Reset mocks after registration/peer_joined notifications
+    ws1.send.reset_mock()
+    ws2.send.reset_mock()
+    ws3.send.reset_mock()
+
     # Broadcast message, excluding client1
     message = {"type": "test", "data": "test_data"}
     await server._broadcast_to_room("test_room", message, exclude="client1")
 
-    # Verify only client2 and client3 received the message
-    assert not ws1.send.called or ws1.send.call_count == 1  # Only registration message
-    assert ws2.send.call_count >= 2  # Registration + broadcast
-    assert ws3.send.call_count >= 2  # Registration + broadcast
+    # Verify only client2 and client3 received the broadcast message
+    assert not ws1.send.called
+    assert ws2.send.call_count == 1
+    assert ws3.send.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -262,6 +267,56 @@ async def test_multiple_rooms(server, mock_websocket):
     assert "client2" in server.rooms["room2"]
     assert "client1" not in server.rooms["room2"]
     assert "client2" not in server.rooms["room1"]
+
+
+@pytest.mark.asyncio
+async def test_cross_room_relay_blocked(server):
+    """Test that offers/answers/ICE cannot be relayed across different rooms"""
+    ws1 = AsyncMock()
+    ws2 = AsyncMock()
+
+    await server._handle_register(
+        ws1, {"type": "register", "client_id": "client1", "room_id": "room1"}
+    )
+    await server._handle_register(
+        ws2, {"type": "register", "client_id": "client2", "room_id": "room2"}
+    )
+    ws2.send.reset_mock()
+
+    await server._handle_offer(
+        "client1", {"type": "offer", "target_id": "client2", "sdp": "sdp"}
+    )
+    await server._handle_answer(
+        "client1", {"type": "answer", "target_id": "client2", "sdp": "sdp"}
+    )
+    await server._handle_ice_candidate(
+        "client1",
+        {
+            "type": "ice_candidate",
+            "target_id": "client2",
+            "candidate": {"candidate": "test_candidate"},
+        },
+    )
+
+    assert not ws2.send.called
+
+
+@pytest.mark.asyncio
+async def test_reregister_cleans_up_previous_room(server):
+    """Test re-registering an existing client_id moves it cleanly out of its old room"""
+    ws1 = AsyncMock()
+    ws2 = AsyncMock()
+
+    await server._handle_register(
+        ws1, {"type": "register", "client_id": "client1", "room_id": "room1"}
+    )
+    await server._handle_register(
+        ws2, {"type": "register", "client_id": "client1", "room_id": "room2"}
+    )
+
+    assert "room1" not in server.rooms
+    assert "client1" in server.rooms["room2"]
+    assert server.connections["client1"].room_id == "room2"
 
 
 if __name__ == "__main__":

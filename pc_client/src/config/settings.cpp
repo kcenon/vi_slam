@@ -71,11 +71,22 @@ bool Settings::load(const std::string& filepath) {
         std::string key = line.substr(0, pos);
         std::string valueStr = line.substr(pos + 1);
 
-        // Trim whitespace
-        key.erase(0, key.find_first_not_of(" \t"));
-        key.erase(key.find_last_not_of(" \t") + 1);
-        valueStr.erase(0, valueStr.find_first_not_of(" \t"));
-        valueStr.erase(valueStr.find_last_not_of(" \t") + 1);
+        // Trim whitespace (including CR/LF) safely
+        auto trim = [](std::string& s) {
+            const char* ws = " \t\r\n";
+            size_t start = s.find_first_not_of(ws);
+            if (start == std::string::npos) {
+                s.clear();
+                return;
+            }
+            size_t end = s.find_last_not_of(ws);
+            s = s.substr(start, end - start + 1);
+        };
+        trim(key);
+        trim(valueStr);
+        if (key.empty()) {
+            continue;
+        }
 
         // Try to parse value based on expected type from defaults
         if (defaults_.find(key) != defaults_.end()) {

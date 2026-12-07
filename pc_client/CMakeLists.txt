@@ -57,6 +57,14 @@ endif()
 set(PC_CLIENT_SOURCES
     src/main.cpp
     src/webrtc_receiver.cpp
+    ${PROJECT_SOURCE_DIR}/../src/common/logging.cpp
+    ${PROJECT_SOURCE_DIR}/../src/slam/slam_engine.cpp
+    ${PROJECT_SOURCE_DIR}/../src/slam/adapters/vins_mono_adapter.cpp
+    ${PROJECT_SOURCE_DIR}/../src/slam/adapters/openvins_adapter.cpp
+    ${PROJECT_SOURCE_DIR}/../src/slam/adapters/orbslam3_adapter.cpp
+    ${PROJECT_SOURCE_DIR}/../src/slam/adapters/basalt_adapter.cpp
+    ${PROJECT_SOURCE_DIR}/../src/slam/output/trajectory_exporter.cpp
+    ${PROJECT_SOURCE_DIR}/../src/slam/output/pointcloud_exporter.cpp
 )
 
 # Visualizer sources (optional, only if GLFW is found)

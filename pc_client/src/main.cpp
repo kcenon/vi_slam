@@ -1,7 +1,13 @@
+#include <atomic>
 #include <iostream>
+#include <mutex>
+#include <vector>
 #include <opencv2/opencv.hpp>
 #include <Eigen/Core>
 #include "webrtc_receiver.hpp"
+#include "slam/slam_engine.hpp"
+#include "slam/output/trajectory_exporter.hpp"
+#include "slam/output/pointcloud_exporter.hpp"
 
 #ifdef HAVE_VISUALIZER
 #include <GLFW/glfw3.h>
@@ -101,9 +107,20 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // Initialize counters
-    int frameCount = 0;
-    int imuCount = 0;
+    // Initialize thread-safe counters and SLAM backend
+    std::atomic<int> frameCount{0};
+    std::atomic<int> imuCount{0};
+    vi_slam::SLAMEngine slamEngine;
+    slamEngine.selectFramework(vi_slam::SLAMFrameworkType::VINS_MONO);
+
+    std::mutex trajectoryMutex;
+    std::vector<vi_slam::Pose6DoF> trajectoryHistory;
+    slamEngine.setPoseCallback([&trajectoryMutex, &trajectoryHistory](const vi_slam::Pose6DoF& pose) {
+        if (pose.valid) {
+            std::lock_guard<std::mutex> lock(trajectoryMutex);
+            trajectoryHistory.push_back(pose);
+        }
+    });
 
     // Default signaling URL or from command line
     std::string signalingUrl = "ws://localhost:8080";
@@ -131,18 +148,30 @@ int main(int argc, char** argv) {
     }
 
     // Set up framework panel callbacks
-    frameworkPanel.setFrameworkChangeCallback([](const std::string& frameworkId) {
+    frameworkPanel.setFrameworkChangeCallback([&slamEngine](const std::string& frameworkId) {
         std::cout << "Framework changed to: " << frameworkId << std::endl;
-        // In production, this would notify the SLAM backend
+        vi_slam::SLAMFrameworkType type = vi_slam::SLAMFrameworkType::VINS_MONO;
+        if (frameworkId == "openvins") {
+            type = vi_slam::SLAMFrameworkType::OPENVINS;
+        } else if (frameworkId == "orbslam3") {
+            type = vi_slam::SLAMFrameworkType::ORB_SLAM3;
+        } else if (frameworkId == "basalt") {
+            type = vi_slam::SLAMFrameworkType::BASALT;
+        }
+        if (!slamEngine.selectFramework(type)) {
+            std::cerr << "Failed to switch SLAM framework to: " << frameworkId << std::endl;
+        }
     });
 
-    frameworkPanel.setConfigApplyCallback([](const std::string& frameworkId,
-                                             const std::map<std::string, std::string>& config) {
+    frameworkPanel.setConfigApplyCallback([&slamEngine](const std::string& frameworkId,
+                                                        const std::map<std::string, std::string>& config) {
         std::cout << "Applying configuration for: " << frameworkId << std::endl;
-        for (const auto& [key, value] : config) {
-            std::cout << "  " << key << " = " << value << std::endl;
+        auto it = config.find("configPath");
+        if (it != config.end() && !it->second.empty()) {
+            if (!slamEngine.initialize(it->second)) {
+                std::cerr << "Failed to initialize SLAM engine with: " << it->second << std::endl;
+            }
         }
-        // In production, this would send configuration to SLAM backend
     });
 
     // Set up configuration panel callback
@@ -151,53 +180,82 @@ int main(int argc, char** argv) {
         std::cout << "  Display theme: " << settings.getString("display.theme") << std::endl;
         std::cout << "  FPS limit: " << settings.getInt("performance.fps_limit") << std::endl;
         std::cout << "  Auto-reconnect: " << (settings.getBool("network.auto_reconnect") ? "enabled" : "disabled") << std::endl;
-        // In production, this would apply settings to active components
     });
 
     // Set up export panel callback
-    exportPanel.setExportCallback([](vi_slam::ui::ExportPanel::ExportFormat format,
+    exportPanel.setExportCallback([&slamEngine, &trajectoryMutex, &trajectoryHistory](
+                                     vi_slam::ui::ExportPanel::ExportFormat format,
                                      vi_slam::ui::ExportPanel::ExportScope scope,
                                      const std::string& filepath,
                                      std::atomic<float>& progress,
                                      std::atomic<bool>& cancelled) -> bool {
-        std::cout << "Starting export to: " << filepath << std::endl;
+        if (cancelled) {
+            return false;
+        }
 
-        // Simulate export progress
-        for (int i = 0; i <= 100; i += 10) {
+        progress = 0.1f;
+        bool success = true;
+
+        if (scope == vi_slam::ui::ExportPanel::ExportScope::TRAJECTORY_ONLY ||
+            scope == vi_slam::ui::ExportPanel::ExportScope::FULL_MAP) {
+            std::vector<vi_slam::Pose6DoF> posesCopy;
+            {
+                std::lock_guard<std::mutex> lock(trajectoryMutex);
+                posesCopy = trajectoryHistory;
+            }
+
             if (cancelled) {
-                std::cout << "Export cancelled" << std::endl;
                 return false;
             }
 
-            progress = i / 100.0f;
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            if (format == vi_slam::ui::ExportPanel::ExportFormat::KITTI) {
+                success = vi_slam::output::TrajectoryExporter::exportKITTI(filepath, posesCopy);
+            } else {
+                success = vi_slam::output::TrajectoryExporter::exportTUM(filepath, posesCopy);
+            }
+            progress = 0.6f;
         }
 
-        std::cout << "Export completed successfully" << std::endl;
-        // In production, this would perform actual export operation
-        return true;
+        if (success && !cancelled &&
+            (scope == vi_slam::ui::ExportPanel::ExportScope::MAP_POINTS_ONLY ||
+             scope == vi_slam::ui::ExportPanel::ExportScope::FULL_MAP)) {
+            std::string plyPath = (scope == vi_slam::ui::ExportPanel::ExportScope::FULL_MAP)
+                                      ? (filepath + ".ply")
+                                      : filepath;
+            auto mapPoints = slamEngine.getMapPoints();
+            success = vi_slam::output::PointCloudExporter::exportPLY(plyPath, mapPoints);
+        }
+
+        if (cancelled) {
+            return false;
+        }
+
+        progress = success ? 1.0f : 0.0f;
+        return success;
     });
 
     // Set up callbacks after panels are initialized
-    receiver.setVideoCallback([&frameCount, &statsPanel](const cv::Mat& frame, int64_t timestamp) {
-        frameCount++;
+    receiver.setVideoCallback([&frameCount, &statsPanel, &slamEngine](const cv::Mat& frame, int64_t timestamp) {
+        int count = ++frameCount;
         // Estimate frame size (width * height * channels)
         size_t frameSize = frame.total() * frame.elemSize();
         statsPanel.recordFrame(frameSize);
+        slamEngine.processImage(frame, timestamp);
 
-        if (frameCount % 30 == 0) {  // Print every 30 frames
+        if (count % 30 == 0) {  // Print every 30 frames
             std::cout << "Received frame: " << frame.cols << "x" << frame.rows
                       << " at " << timestamp << std::endl;
         }
     });
 
-    receiver.setIMUCallback([&imuCount, &statsPanel](const vi_slam::IMUSample& imu) {
-        imuCount++;
+    receiver.setIMUCallback([&imuCount, &statsPanel, &slamEngine](const vi_slam::IMUSample& imu) {
+        int count = ++imuCount;
         // IMU sample size (6 floats + 1 int64_t timestamp)
         size_t imuSize = sizeof(float) * 6 + sizeof(int64_t);
         statsPanel.recordIMUSample(imuSize);
+        slamEngine.processIMU(imu);
 
-        if (imuCount % 100 == 0) {  // Print every 100 samples
+        if (count % 100 == 0) {  // Print every 100 samples
             std::cout << "Received IMU: acc=(" << imu.accX() << ", " << imu.accY()
                       << ", " << imu.accZ() << ") gyro=(" << imu.gyroX() << ", "
                       << imu.gyroY() << ", " << imu.gyroZ() << ")" << std::endl;
@@ -213,7 +271,9 @@ int main(int argc, char** argv) {
         // Update UI panels state
         connectionPanel.update(receiver, signalingUrl);
         statsPanel.update();
-        statsPanel.updateRates(frameCount, imuCount);
+        const int currentFrames = frameCount.load();
+        const int currentImu = imuCount.load();
+        statsPanel.updateRates(currentFrames, currentImu);
         frameworkPanel.update();
         exportPanel.update();
         visualizationPanel.update();
@@ -232,7 +292,7 @@ int main(int argc, char** argv) {
 
         // UI panels
         connectionPanel.render(receiver, signalingUrl);
-        statsPanel.render(receiver, frameCount, imuCount);
+        statsPanel.render(receiver, currentFrames, currentImu);
         frameworkPanel.render();
         exportPanel.render();
         visualizationPanel.render();
@@ -247,8 +307,8 @@ int main(int argc, char** argv) {
 
             // Statistics section
             ImGui::Text("Statistics");
-            ImGui::Text("Frames received: %d", frameCount);
-            ImGui::Text("IMU samples received: %d", imuCount);
+            ImGui::Text("Frames received: %d", currentFrames);
+            ImGui::Text("IMU samples received: %d", currentImu);
             ImGui::Text("FPS: %.1f", io.Framerate);
 
             ImGui::Separator();

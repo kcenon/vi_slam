@@ -50,7 +50,7 @@ class SignalingServer:
         self.logger = logging.getLogger(__name__)
 
     async def handle_client(
-        self, websocket: WebSocketServerProtocol, path: str
+        self, websocket: WebSocketServerProtocol, path: str = ""
     ) -> None:
         """
         Handle WebSocket client connection
@@ -63,24 +63,58 @@ class SignalingServer:
 
         try:
             async for message in websocket:
-                data = json.loads(message)
+                try:
+                    data = json.loads(message)
+                except json.JSONDecodeError as e:
+                    self.logger.error(f"Invalid JSON from client {client_id}: {e}")
+                    await websocket.send(
+                        json.dumps({"type": "error", "message": "Invalid JSON"})
+                    )
+                    continue
+
+                if not isinstance(data, dict):
+                    self.logger.error(
+                        f"Non-object JSON payload from client {client_id}"
+                    )
+                    await websocket.send(
+                        json.dumps(
+                            {"type": "error", "message": "Message must be a JSON object"}
+                        )
+                    )
+                    continue
+
                 msg_type = data.get("type")
 
                 if msg_type == "register":
-                    client_id = await self._handle_register(websocket, data)
-                elif msg_type == "offer":
-                    await self._handle_offer(client_id, data)
-                elif msg_type == "answer":
-                    await self._handle_answer(client_id, data)
-                elif msg_type == "ice_candidate":
-                    await self._handle_ice_candidate(client_id, data)
+                    registered_id = await self._handle_register(websocket, data)
+                    if registered_id is not None:
+                        client_id = registered_id
+                elif msg_type in ("offer", "answer", "ice_candidate"):
+                    if not client_id:
+                        self.logger.warning(
+                            f"Unregistered client attempted to send {msg_type}"
+                        )
+                        await websocket.send(
+                            json.dumps(
+                                {
+                                    "type": "error",
+                                    "message": "Client must register before signaling",
+                                }
+                            )
+                        )
+                        continue
+
+                    if msg_type == "offer":
+                        await self._handle_offer(client_id, data)
+                    elif msg_type == "answer":
+                        await self._handle_answer(client_id, data)
+                    elif msg_type == "ice_candidate":
+                        await self._handle_ice_candidate(client_id, data)
                 else:
                     self.logger.warning(f"Unknown message type: {msg_type}")
 
         except websockets.exceptions.ConnectionClosed:
             self.logger.info(f"Client {client_id} disconnected")
-        except json.JSONDecodeError as e:
-            self.logger.error(f"Invalid JSON from client {client_id}: {e}")
         except Exception as e:
             self.logger.error(f"Error handling client {client_id}: {e}")
         finally:
@@ -110,6 +144,14 @@ class SignalingServer:
                 json.dumps({"type": "error", "message": "Missing client_id"})
             )
             return None
+
+        # Clean up previous room membership if client_id is re-registering
+        if client_id in self.connections:
+            prev_room = self.connections[client_id].room_id
+            if prev_room in self.rooms:
+                self.rooms[prev_room].discard(client_id)
+                if not self.rooms[prev_room]:
+                    del self.rooms[prev_room]
 
         # Store connection
         conn = Connection(
@@ -154,6 +196,24 @@ class SignalingServer:
 
         return client_id
 
+    def _can_relay(self, sender_id: str, target_id: str) -> bool:
+        """Check that sender and target are both connected and in the same room."""
+        if not sender_id or sender_id not in self.connections:
+            self.logger.warning(f"Unregistered sender {sender_id}")
+            return False
+
+        if target_id not in self.connections:
+            self.logger.warning(f"Target {target_id} not connected")
+            return False
+
+        if self.connections[sender_id].room_id != self.connections[target_id].room_id:
+            self.logger.warning(
+                f"Blocked cross-room relay from {sender_id} to {target_id}"
+            )
+            return False
+
+        return True
+
     async def _handle_offer(self, sender_id: str, data: dict) -> None:
         """
         Handle SDP offer
@@ -169,8 +229,7 @@ class SignalingServer:
             self.logger.error(f"Invalid offer from {sender_id}")
             return
 
-        if target_id not in self.connections:
-            self.logger.warning(f"Target {target_id} not connected")
+        if not self._can_relay(sender_id, target_id):
             return
 
         target_conn = self.connections[target_id]
@@ -201,8 +260,7 @@ class SignalingServer:
             self.logger.error(f"Invalid answer from {sender_id}")
             return
 
-        if target_id not in self.connections:
-            self.logger.warning(f"Target {target_id} not connected")
+        if not self._can_relay(sender_id, target_id):
             return
 
         target_conn = self.connections[target_id]
@@ -233,8 +291,7 @@ class SignalingServer:
             self.logger.error(f"Invalid ICE candidate from {sender_id}")
             return
 
-        if target_id not in self.connections:
-            self.logger.warning(f"Target {target_id} not connected")
+        if not self._can_relay(sender_id, target_id):
             return
 
         target_conn = self.connections[target_id]
@@ -265,13 +322,14 @@ class SignalingServer:
             return
 
         message_str = json.dumps(message)
-        for client_id in self.rooms[room_id]:
+        for client_id in list(self.rooms[room_id]):
             if client_id == exclude:
                 continue
 
-            if client_id in self.connections:
+            conn = self.connections.get(client_id)
+            if conn is not None:
                 try:
-                    await self.connections[client_id].websocket.send(message_str)
+                    await conn.websocket.send(message_str)
                 except Exception as e:
                     self.logger.error(f"Failed to send to {client_id}: {e}")
 

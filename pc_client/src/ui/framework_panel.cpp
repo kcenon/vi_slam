@@ -12,41 +12,64 @@ FrameworkPanel::FrameworkPanel()
     : selectedFrameworkIndex_(0),
       configChanged_(false),
       statusMessageTime_(0.0f) {
-    // Initialize with default frameworks
-    // In a real implementation, these would be loaded from backend
+    // Initialize with the 4 supported VI-SLAM frameworks
+    Framework vinsMono;
+    vinsMono.id = "vins_mono";
+    vinsMono.displayName = "VINS-Mono";
+    vinsMono.description = "Monocular visual-inertial SLAM with sliding window optimization";
+    vinsMono.parameters = {
+        {"Max Features", "maxCnt", Parameter::INT, "150", "150", {},
+         "Maximum tracked features per frame", 50.0f, 500.0f},
+        {"Min Feature Distance", "minDist", Parameter::INT, "30", "30", {},
+         "Minimum pixel distance between features", 10.0f, 100.0f},
+        {"Config Path", "configPath", Parameter::STRING, "config/vins_mono.yaml",
+         "config/vins_mono.yaml", {}, "Path to VINS-Mono YAML config", 0.0f, 0.0f}
+    };
+    addFramework(vinsMono);
+
+    Framework openvins;
+    openvins.id = "openvins";
+    openvins.displayName = "OpenVINS";
+    openvins.description = "MSCKF-based visual-inertial odometry framework";
+    openvins.parameters = {
+        {"Num Features", "numFeatures", Parameter::INT, "200", "200", {},
+         "Number of features to track", 50.0f, 1000.0f},
+        {"Use KLT", "useKLT", Parameter::BOOL, "true", "true", {},
+         "Use KLT optical flow tracker", 0.0f, 0.0f},
+        {"Config Path", "configPath", Parameter::STRING, "config/openvins.yaml",
+         "config/openvins.yaml", {}, "Path to OpenVINS YAML config", 0.0f, 0.0f}
+    };
+    addFramework(openvins);
+
     Framework orbslam3;
     orbslam3.id = "orbslam3";
     orbslam3.displayName = "ORB-SLAM3";
-    orbslam3.description = "Feature-based monocular/stereo/RGB-D SLAM";
+    orbslam3.description = "Feature-based monocular/stereo/inertial SLAM";
     orbslam3.parameters = {
         {"Features Per Image", "nFeatures", Parameter::INT, "1000", "1000", {},
-         "Number of features to extract per image", 100.0f, 5000.0f},
+         "Number of ORB features to extract per image", 100.0f, 5000.0f},
         {"Scale Factor", "scaleFactor", Parameter::FLOAT, "1.2", "1.2", {},
          "Scale factor between pyramid levels", 1.1f, 2.0f},
         {"Pyramid Levels", "nLevels", Parameter::INT, "8", "8", {},
          "Number of pyramid levels", 1.0f, 12.0f},
-        {"Feature Type", "featureType", Parameter::ENUM, "ORB", "ORB",
-         {"ORB", "SIFT", "SURF"}, "Feature detector type", 0.0f, 0.0f},
-        {"Use Viewer", "useViewer", Parameter::BOOL, "true", "true", {},
-         "Enable 3D visualization", 0.0f, 0.0f}
+        {"Config Path", "configPath", Parameter::STRING, "config/orbslam3.yaml",
+         "config/orbslam3.yaml", {}, "Path to ORB-SLAM3 YAML config", 0.0f, 0.0f}
     };
     addFramework(orbslam3);
 
-    Framework openvslam;
-    openvslam.id = "openvslam";
-    openvslam.displayName = "OpenVSLAM";
-    openvslam.description = "Versatile visual SLAM framework";
-    openvslam.parameters = {
-        {"Max Features", "maxFeatures", Parameter::INT, "2000", "2000", {},
-         "Maximum number of features", 500.0f, 10000.0f},
-        {"Tracking Quality", "trackingQuality", Parameter::ENUM, "HIGH", "HIGH",
-         {"LOW", "MEDIUM", "HIGH"}, "Tracking quality preset", 0.0f, 0.0f},
-        {"Enable Loop Closure", "enableLoopClosure", Parameter::BOOL, "true", "true", {},
-         "Enable loop closure detection", 0.0f, 0.0f},
-        {"Vocabulary Path", "vocabPath", Parameter::STRING, "./vocab.dbow2", "./vocab.dbow2", {},
-         "Path to vocabulary file", 0.0f, 0.0f}
+    Framework basalt;
+    basalt.id = "basalt";
+    basalt.displayName = "Basalt";
+    basalt.description = "Optical flow based visual-inertial odometry";
+    basalt.parameters = {
+        {"Max Flow Points", "maxFlowPoints", Parameter::INT, "300", "300", {},
+         "Maximum optical flow keypoints", 50.0f, 1000.0f},
+        {"Pyramid Levels", "pyramidLevels", Parameter::INT, "3", "3", {},
+         "Optical flow pyramid levels", 1.0f, 6.0f},
+        {"Config Path", "configPath", Parameter::STRING, "config/basalt.yaml",
+         "config/basalt.yaml", {}, "Path to Basalt YAML config", 0.0f, 0.0f}
     };
-    addFramework(openvslam);
+    addFramework(basalt);
 }
 
 void FrameworkPanel::render() {
@@ -329,16 +352,78 @@ void FrameworkPanel::showStatusMessage(const std::string& message, float duratio
 }
 
 bool FrameworkPanel::loadConfiguration(const std::string& filepath) {
-    // Placeholder implementation
-    // In a real system, this would parse a JSON configuration file
     std::ifstream file(filepath);
     if (!file.is_open()) {
         return false;
     }
 
-    // Simple implementation - would use a JSON library in production
-    // For now, just indicate success
+    auto extractQuoted = [](const std::string& line, size_t startPos,
+                            std::string& out, size_t& nextPos) -> bool {
+        size_t firstQuote = line.find('"', startPos);
+        if (firstQuote == std::string::npos) return false;
+        size_t secondQuote = line.find('"', firstQuote + 1);
+        if (secondQuote == std::string::npos) return false;
+        out = line.substr(firstQuote + 1, secondQuote - firstQuote - 1);
+        nextPos = secondQuote + 1;
+        return true;
+    };
+
+    std::string line;
+    std::string loadedFrameworkId;
+    std::map<std::string, std::string> loadedParams;
+    bool inParameters = false;
+
+    while (std::getline(file, line)) {
+        if (line.find("\"parameters\"") != std::string::npos) {
+            inParameters = true;
+            continue;
+        }
+        if (inParameters && line.find('}') != std::string::npos) {
+            inParameters = false;
+            continue;
+        }
+
+        std::string key;
+        std::string value;
+        size_t pos = 0;
+        if (!extractQuoted(line, 0, key, pos)) {
+            continue;
+        }
+        size_t colonPos = line.find(':', pos);
+        if (colonPos == std::string::npos) {
+            continue;
+        }
+        if (!extractQuoted(line, colonPos + 1, value, pos)) {
+            continue;
+        }
+
+        if (!inParameters && key == "framework") {
+            loadedFrameworkId = value;
+        } else if (inParameters) {
+            loadedParams[key] = value;
+        }
+    }
+
     file.close();
+
+    if (!loadedFrameworkId.empty()) {
+        for (size_t i = 0; i < frameworks_.size(); ++i) {
+            if (frameworks_[i].id == loadedFrameworkId) {
+                selectedFrameworkIndex_ = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+
+    auto& params = frameworks_[selectedFrameworkIndex_].parameters;
+    for (auto& param : params) {
+        auto it = loadedParams.find(param.key);
+        if (it != loadedParams.end()) {
+            param.currentValue = it->second;
+            configChanged_ = true;
+        }
+    }
+
     return true;
 }
 

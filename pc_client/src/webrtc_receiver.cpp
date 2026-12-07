@@ -58,6 +58,7 @@ public:
                 return;
             }
             connected_ = false;
+            frameRate_ = 0.0;
         }
 
         // Wait for receive thread to finish
@@ -111,12 +112,14 @@ private:
             int64_t timestamp = std::chrono::duration_cast<std::chrono::nanoseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
 
-            // Call video callback if set
+            // Call video callback outside mutex_ to prevent deadlocks
+            VideoCallback videoCb;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
-                if (videoCallback_) {
-                    videoCallback_(frame, timestamp);
-                }
+                videoCb = videoCallback_;
+            }
+            if (videoCb) {
+                videoCb(frame, timestamp);
             }
 
             // Update frame rate
@@ -128,9 +131,9 @@ private:
             if (elapsed >= 1) {
                 std::lock_guard<std::mutex> lock(mutex_);
                 frameRate_ = static_cast<double>(localFrameCount) / elapsed;
+                frameCount_ += localFrameCount;
                 lastUpdate = now;
                 localFrameCount = 0;
-                frameCount_ += localFrameCount;
             }
 
             // Simulate IMU data reception
@@ -144,9 +147,13 @@ private:
                 imu.setGyroY(0.0);
                 imu.setGyroZ(0.0);
 
-                std::lock_guard<std::mutex> lock(mutex_);
-                if (imuCallback_) {
-                    imuCallback_(imu);
+                IMUCallback imuCb;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    imuCb = imuCallback_;
+                }
+                if (imuCb) {
+                    imuCb(imu);
                 }
             }
         }
