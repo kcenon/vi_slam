@@ -25,10 +25,12 @@ jobs:
         path: |
           ~/Library/Caches/Homebrew
           /usr/local/Cellar
+          /usr/local/opt
           /opt/homebrew/Cellar
-        key: ${{ runner.os }}-brew-${{ hashFiles('.github/workflows/ci.yml') }}
+          /opt/homebrew/opt
+        key: ${{ runner.os }}-brew-v2-${{ hashFiles('.github/workflows/ci.yml') }}
         restore-keys: |
-          ${{ runner.os }}-brew-
+          ${{ runner.os }}-brew-v2-
 
     - name: Install dependencies (Ubuntu)
       if: runner.os == 'Linux'
@@ -49,18 +51,31 @@ jobs:
         HOMEBREW_NO_AUTO_UPDATE: 1
         HOMEBREW_NO_INSTALL_CLEANUP: 1
       run: |
-        brew install --quiet cmake eigen opencv zeromq pkg-config
-        # Explicitly link packages (needed when restored from cache)
-        brew link --overwrite cmake eigen opencv zeromq pkg-config
+        brew install --quiet cmake eigen opencv@4 zeromq pkg-config
+        # Explicitly link non-keg packages (needed when restored from cache)
+        brew link --overwrite cmake eigen zeromq pkg-config
+        BREW_PREFIX="$(brew --prefix)"
+        mkdir -p "${BREW_PREFIX}/opt"
+        for pkg_dir in "$(brew --cellar)"/*; do
+          [ -d "$pkg_dir" ] || continue
+          pkg="$(basename "$pkg_dir")"
+          if [ ! -e "${BREW_PREFIX}/opt/${pkg}" ]; then
+            ver="$(ls -1 "$pkg_dir" | tail -n 1)"
+            [ -n "$ver" ] && ln -sfn "$pkg_dir/$ver" "${BREW_PREFIX}/opt/${pkg}"
+          fi
+        done
+        OPENCV4_PREFIX="${BREW_PREFIX}/opt/opencv@4"
+        echo "PKG_CONFIG_PATH=${OPENCV4_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+        echo "CMAKE_PREFIX_PATH=${OPENCV4_PREFIX}:${CMAKE_PREFIX_PATH:-}" >> "$GITHUB_ENV"
 
     - name: Verify OpenCV installation (macOS)
       if: runner.os == 'macOS'
       run: |
-        if ! brew list opencv &>/dev/null; then
-          echo "Error: OpenCV installation failed"
+        if ! brew list opencv@4 &>/dev/null; then
+          echo "Error: OpenCV@4 installation failed"
           exit 1
         fi
-        opencv_version=$(brew list --versions opencv | awk '{print $2}')
+        opencv_version=$(brew list --versions opencv@4 | awk '{print $2}')
         echo "OpenCV version installed: $opencv_version"
         # Verify CMake can find OpenCV
         if ! pkg-config --exists opencv4; then
