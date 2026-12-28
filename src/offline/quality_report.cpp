@@ -3,6 +3,7 @@
 #include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <opencv2/imgproc.hpp>
 #include <sstream>
 #include <unordered_set>
@@ -59,9 +60,21 @@ void inspectTimeline(QualityReport& report, const OfflineSessionLoader& loader) 
         report.effectiveFps = (frames.size() - 1) / report.durationSec;
     }
 
+    // Match Android's IMU stop condition. Midpoints drive playback, but
+    // the IMU must cover the first row through the final row's exposure.
+    const auto first = frames.front().startNs;
+    auto last = first;
     std::vector<double> intervals, jitter, exposure, skew;
     for (size_t i = 0; i < frames.size(); ++i) {
         const auto& frame = frames[i];
+        auto readoutEnd = frame.startNs;
+        for (const auto duration : {frame.exposureNs, frame.rollingSkewNs}) {
+            if (duration && *duration > std::numeric_limits<int64_t>::max() - readoutEnd) {
+                throw std::runtime_error("Camera readout exceeds the timestamp range");
+            }
+            readoutEnd += duration.value_or(0);
+        }
+        last = std::max(last, readoutEnd);
         if (i > 0) {
             const double ms = (frame.startNs - frames[i - 1].startNs) / 1e6;
             intervals.push_back(ms);
@@ -85,8 +98,6 @@ void inspectTimeline(QualityReport& report, const OfflineSessionLoader& loader) 
     report.exposureNs = summarize(exposure);
     report.rollingSkewNs = summarize(skew);
 
-    const auto first = frames.front().timestampNs();
-    const auto last = frames.back().timestampNs();
     report.accel = inspectSensor(loader.accel(), first, last);
     report.gyro = inspectSensor(loader.gyro(), first, last);
     report.clocksAligned = (info.euroc || info.timestampSource == "REALTIME") &&

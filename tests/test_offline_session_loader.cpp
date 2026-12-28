@@ -105,6 +105,17 @@ void invalidInput() {
     expectInvalid(files, "missing recording");
     writeAndroid(files);
     const auto imu = files.root / "imu_data.csv";
+    std::ofstream(files.root / "frames.csv")
+        << "frame_idx,t_start_ns,t_mid_ns,exposure_ns,rolling_skew_ns\n"
+        << "0,100000000,101000000,2000000,9000000\n"
+        << "1,133333333,134333333,2000000,9000000\n"
+        << "2,200000000,201000000,2000000,9000000\n";
+    {
+        OfflineSessionLoader earlyStop(files.root);
+        const auto cutoff = analyzeSession(earlyStop);
+        check(!cutoff.clocksAligned && cutoff.accel.leadMs == 0 &&
+              cutoff.accel.tailMs == -6 && cutoff.gyro.tailMs == -6, "IMU ends during sensor readout");
+    }
     {
         std::ofstream out(imu, std::ios::app);
         out << "205000000,gyro,1,2,3\n195000000,accel,1,2,3\n";
