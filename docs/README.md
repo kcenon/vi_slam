@@ -11,6 +11,7 @@ Central navigation index for all active English and Korean documentation in `vi_
 | Software Requirements (SRS) | [SRS.md](SRS.md) | [SRS.kr.md](SRS.kr.md) | Functional and non-functional specifications |
 | Software Design (SDS) | [SDS.md](SDS.md) | [SDS.kr.md](SDS.kr.md) | Module architecture and interface design |
 | Trajectory Export Verification | [trajectory_export_verification.md](trajectory_export_verification.md) | — | Export verification notes and validation steps |
+| Underground Parking Prototype Plan | [parking_prototype_plan.md](parking_prototype_plan.md) | [parking_prototype_plan.kr.md](parking_prototype_plan.kr.md) | Conservative offline feasibility verification plan for underground parking free-space perception |
 
 ## Reference Guides (`docs/reference/`)
 

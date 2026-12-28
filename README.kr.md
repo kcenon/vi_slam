@@ -1,4 +1,4 @@
-> 상태: 2026-09 아카이브됨. 추가 유지보수는 종료되었으며 참고용으로 보존됩니다.
+> [지하 주차장 오프라인 타당성 검증 프로토타입](docs/parking_prototype_plan.kr.md)을 개발 중입니다.
 
 # VI-SLAM: Visual-Inertial SLAM 시스템
 
