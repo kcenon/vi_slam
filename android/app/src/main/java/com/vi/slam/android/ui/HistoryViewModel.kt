@@ -67,10 +67,6 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
         initialValue = emptyList()
     )
 
-    init {
-        loadSessions()
-    }
-
     /**
      * Load sessions from storage.
      */

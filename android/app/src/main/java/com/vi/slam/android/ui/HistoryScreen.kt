@@ -38,6 +38,7 @@ fun HistoryScreen(
     onBackClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    LaunchedEffect(viewModel) { viewModel.loadSessions() }
     val sessions by viewModel.sessions.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val sortCriteria by viewModel.sortCriteria.collectAsState()

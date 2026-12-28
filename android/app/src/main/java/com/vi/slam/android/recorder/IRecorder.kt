@@ -1,54 +1,16 @@
 package com.vi.slam.android.recorder
 
-import com.vi.slam.android.data.IDataDestination
-import com.vi.slam.android.sensor.SynchronizedData
-import java.io.File
+import android.view.Surface
+import com.vi.slam.android.camera.FrameTiming
+import com.vi.slam.android.sensor.IMUSample
 
-/**
- * Interface for recording synchronized camera and IMU data to local storage.
- *
- * IRecorder extends IDataDestination to receive data from the Data Manager and
- * saves it in formats suitable for SLAM processing and post-processing analysis.
- *
- * Supported output formats:
- * - Video: H.264 encoded MP4 files
- * - IMU: CSV files with nanosecond-precision timestamps
- * - Metadata: JSON files with session info, calibration, and device metadata
- *
- * Thread Safety: Implementations must be thread-safe as onData() may be called
- * from high-frequency camera callback threads.
- *
- * Lifecycle:
- * ```
- * recorder.initialize(config)
- * recorder.startRecording()    // Begin recording
- * ... data flows via onData() ...
- * recorder.stopRecording()     // End recording, finalize files
- * ```
- *
- * Usage Example:
- * ```kotlin
- * val config = RecorderConfig(
- *     outputDirectory = File("/path/to/output"),
- *     videoFormat = VideoFormat.H264_MP4,
- *     imuFormat = ImuFormat.CSV,
- *     maxDurationMs = 60 * 60 * 1000  // 60 minutes
- * )
- *
- * recorder.initialize(config).onSuccess {
- *     recorder.startRecording().onSuccess { info ->
- *         println("Recording started: ${info.recordingId}")
- *     }
- * }
- *
- * // Later...
- * recorder.stopRecording().onSuccess { summary ->
- *     println("Recorded ${summary.frameCount} frames")
- *     println("Output files: ${summary.outputFiles}")
- * }
- * ```
- */
-interface IRecorder : IDataDestination {
+/** Records raw sensor callbacks and camera results independently of synchronization windows. */
+interface IRecorder {
+    /** Valid from startRecording until the camera has detached and stopRecording is called. */
+    val inputSurface: Surface
+    fun onFrame(frame: FrameTiming)
+    fun onImuSample(sample: IMUSample)
+
     /**
      * Initialize the recorder with configuration.
      *
@@ -65,7 +27,7 @@ interface IRecorder : IDataDestination {
      * Start a new recording session.
      *
      * Creates output directory, opens video encoder and IMU file writer,
-     * and begins accepting data via onData().
+     * and begins accepting sensor events.
      *
      * Prerequisites:
      * - initialize() must have been called successfully
@@ -90,34 +52,7 @@ interface IRecorder : IDataDestination {
      */
     fun stopRecording(): Result<RecordingSummary>
 
-    /**
-     * Handle incoming synchronized data.
-     *
-     * Called by Data Manager for each synchronized frame. Implementations should:
-     * 1. Encode video frame to H.264
-     * 2. Write IMU samples to CSV
-     * 3. Update internal statistics (frame count, etc.)
-     *
-     * This method must be fast (<5ms) to avoid blocking the data pipeline.
-     * Consider using a background thread pool for encoding if needed.
-     *
-     * Thread Safety: This method may be called from multiple threads concurrently.
-     *
-     * @param data Synchronized camera frame and IMU data
-     */
-    override fun onData(data: SynchronizedData)
-
-    /**
-     * Check if recorder is currently enabled and accepting data.
-     *
-     * Returns true only when:
-     * - Recorder is initialized
-     * - Recording session is active
-     * - No fatal errors occurred
-     *
-     * @return True if recorder can accept data, false otherwise
-     */
-    override fun isEnabled(): Boolean
+    fun isEnabled(): Boolean
 
     /**
      * List all recoverable recording sessions.

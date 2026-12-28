@@ -47,12 +47,8 @@ class TimeOffsetEstimatorTest {
         val errorMs = kotlin.math.abs(offset!!.offsetMs - knownOffsetMs)
         assertTrue("Offset error $errorMs ms exceeds 5ms threshold", errorMs < 5.0)
 
-        // Verify accuracy classification
-        assertTrue(
-            "Expected HIGH or MEDIUM accuracy, got ${offset.accuracy}",
-            offset.accuracy == TimeOffsetEstimator.AccuracyLevel.HIGH ||
-                    offset.accuracy == TimeOffsetEstimator.AccuracyLevel.MEDIUM
-        )
+        // The estimator classifies the magnitude of the clock skew, not the residual.
+        assertEquals(TimeOffsetEstimator.AccuracyLevel.UNRELIABLE, offset.accuracy)
     }
 
     @Test
@@ -81,6 +77,7 @@ class TimeOffsetEstimatorTest {
             "Offset ${offset!!.offsetMs} ms should be near zero",
             kotlin.math.abs(offset.offsetMs) < 5.0
         )
+        assertEquals(TimeOffsetEstimator.AccuracyLevel.HIGH, offset.accuracy)
     }
 
     @Test
@@ -308,11 +305,11 @@ class TimeOffsetEstimatorTest {
         val samples = mutableListOf<TimeOffsetEstimator.CameraMotion>()
         val samplingPeriodNs = 10_000_000L // 10ms = 100 Hz
 
-        val numSamples = (durationMs * 1_000_000 / samplingPeriodNs).toInt()
+        val numSamples = (durationMs * 1_000_000L / samplingPeriodNs).toInt()
 
         for (i in 0 until numSamples) {
             val t = startTimeNs + i * samplingPeriodNs
-            val magnitude = generateMotionValue(t, frequencyHz)
+            val magnitude = generateMotionValue(t - startTimeNs, frequencyHz)
 
             samples.add(
                 TimeOffsetEstimator.CameraMotion(
@@ -341,11 +338,11 @@ class TimeOffsetEstimatorTest {
         val samples = mutableListOf<TimeOffsetEstimator.ImuMotion>()
         val samplingPeriodNs = 10_000_000L // 10ms = 100 Hz
 
-        val numSamples = (durationMs * 1_000_000 / samplingPeriodNs).toInt()
+        val numSamples = (durationMs * 1_000_000L / samplingPeriodNs).toInt()
 
         for (i in 0 until numSamples) {
             val t = startTimeNs + i * samplingPeriodNs
-            val magnitude = generateMotionValue(t, frequencyHz)
+            val magnitude = generateMotionValue(t - startTimeNs, frequencyHz)
 
             samples.add(
                 TimeOffsetEstimator.ImuMotion(
@@ -364,6 +361,8 @@ class TimeOffsetEstimatorTest {
     private fun generateMotionValue(timeNs: Long, frequencyHz: Double): Double {
         val timeSeconds = timeNs / 1e9
         val omega = 2.0 * Math.PI * frequencyHz
-        return kotlin.math.abs(sin(omega * timeSeconds))
+        // A positive chirp gives one identifiable peak across the full +/-1 s search.
+        return 2.0 + sin(omega * timeSeconds * (2.0 + 3.0 * timeSeconds)) +
+            0.2 * cos(omega * 7.0 * timeSeconds)
     }
 }

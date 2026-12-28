@@ -1,5 +1,6 @@
 package com.vi.slam.android.recorder
 
+import com.vi.slam.android.camera.CameraInfo
 import java.io.File
 
 /**
@@ -41,10 +42,10 @@ enum class ImuFormat {
  * @property imuFormat IMU data format (default: CSV)
  * @property maxDurationMs Maximum recording duration in milliseconds (default: 60 minutes)
  * @property enableMetadata Whether to generate metadata.json (default: true)
- * @property videoWidth Video frame width in pixels (default: 640)
- * @property videoHeight Video frame height in pixels (default: 480)
+ * @property videoWidth Video frame width in pixels (default: 1280)
+ * @property videoHeight Video frame height in pixels (default: 720)
  * @property videoFps Target video frame rate (default: 30 fps)
- * @property videoBitrate Video encoding bitrate in bits per second (default: 2 Mbps)
+ * @property videoBitrate Video encoding bitrate in bits per second (default: 18 Mbps)
  */
 data class RecorderConfig(
     val outputDirectory: File,
@@ -52,10 +53,11 @@ data class RecorderConfig(
     val imuFormat: ImuFormat = ImuFormat.CSV,
     val maxDurationMs: Long = 60 * 60 * 1000,  // 60 minutes
     val enableMetadata: Boolean = true,
-    val videoWidth: Int = 640,
-    val videoHeight: Int = 480,
+    val videoWidth: Int = 1280,
+    val videoHeight: Int = 720,
     val videoFps: Int = 30,
-    val videoBitrate: Int = 2_000_000  // 2 Mbps
+    val videoBitrate: Int = 18_000_000,
+    val cameraInfo: CameraInfo = CameraInfo()
 ) {
     init {
         require(outputDirectory.exists() && outputDirectory.isDirectory) {

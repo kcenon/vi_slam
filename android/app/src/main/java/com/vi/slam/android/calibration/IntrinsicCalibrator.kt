@@ -35,8 +35,7 @@ class IntrinsicCalibrator : ICalibrationCapture {
             this.config = config
             this.status = CalibrationStatus.CAPTURING
             this.coverageMap = CoverageMap(Array(config.coverageRegions) { false })
-            this.imagePoints.clear()
-            this.objectPoints.clear()
+            releasePoints()
             this.imageSize = null
             this.frameCounter.set(0)
 
@@ -48,8 +47,7 @@ class IntrinsicCalibrator : ICalibrationCapture {
     }
 
     override fun captureCalibrationImage(): Result<CalibrationCapture> {
-        val currentConfig = config
-            ?: return Result.failure(IllegalStateException("Calibration not started"))
+        if (config == null) return Result.failure(IllegalStateException("Calibration not started"))
 
         if (status != CalibrationStatus.CAPTURING) {
             return Result.failure(IllegalStateException("Not in capturing state"))
@@ -62,11 +60,12 @@ class IntrinsicCalibrator : ICalibrationCapture {
 
     /**
      * Capture and process calibration image
-     * @param imageData Raw image data (grayscale or color)
+     * @param imageData Packed grayscale pixels from the Y plane
      * @param width Image width
      * @param height Image height
      * @return Calibration capture result
      */
+    @Synchronized
     fun captureCalibrationImage(imageData: ByteArray, width: Int, height: Int): Result<CalibrationCapture> {
         val currentConfig = config
             ?: return Result.failure(IllegalStateException("Calibration not started"))
@@ -75,13 +74,14 @@ class IntrinsicCalibrator : ICalibrationCapture {
             return Result.failure(IllegalStateException("Not in capturing state"))
         }
 
+        if (imageData.size != width * height || width <= 0 || height <= 0 ||
+            (imageSize != null && imageSize != Size(width.toDouble(), height.toDouble()))) {
+            return Result.failure(IllegalArgumentException("Invalid grayscale frame size"))
+        }
+        val mat = Mat(height, width, CvType.CV_8UC1)
+        val corners = MatOfPoint2f()
         return try {
-            // Convert to OpenCV Mat
-            val mat = Mat(height, width, CvType.CV_8UC1)
             mat.put(0, 0, imageData)
-
-            // Detect corners
-            val corners = MatOfPoint2f()
             val patternSize = Size(
                 currentConfig.targetSize.width.toDouble(),
                 currentConfig.targetSize.height.toDouble()
@@ -109,8 +109,6 @@ class IntrinsicCalibrator : ICalibrationCapture {
             }
 
             if (!found) {
-                mat.release()
-                corners.release()
                 return Result.success(CalibrationCapture(
                     frameId = frameCounter.incrementAndGet(),
                     timestamp = System.currentTimeMillis(),
@@ -156,8 +154,6 @@ class IntrinsicCalibrator : ICalibrationCapture {
                 cornerList.add(Pair(point[0].toFloat(), point[1].toFloat()))
             }
 
-            mat.release()
-
             Result.success(CalibrationCapture(
                 frameId = frameCounter.incrementAndGet(),
                 timestamp = System.currentTimeMillis(),
@@ -170,9 +166,13 @@ class IntrinsicCalibrator : ICalibrationCapture {
             ))
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            corners.release()
+            mat.release()
         }
     }
 
+    @Synchronized
     override fun finishIntrinsicCalibration(): Result<IntrinsicCalibResult> {
         val currentConfig = config
             ?: return Result.failure(IllegalStateException("Calibration not started"))
@@ -192,12 +192,11 @@ class IntrinsicCalibrator : ICalibrationCapture {
 
         status = CalibrationStatus.PROCESSING
 
+        val cameraMatrix = Mat.eye(3, 3, CvType.CV_64F)
+        val distCoeffs = Mat()
+        val rvecs = mutableListOf<Mat>()
+        val tvecs = mutableListOf<Mat>()
         return try {
-            val cameraMatrix = Mat.eye(3, 3, CvType.CV_64F)
-            val distCoeffs = Mat.zeros(5, 1, CvType.CV_64F)
-            val rvecs = mutableListOf<Mat>()
-            val tvecs = mutableListOf<Mat>()
-
             val rms = when (currentConfig.cameraModel) {
                 CameraModelType.PINHOLE -> {
                     Calib3d.calibrateCamera(
@@ -208,37 +207,29 @@ class IntrinsicCalibrator : ICalibrationCapture {
                         distCoeffs,
                         rvecs,
                         tvecs,
-                        Calib3d.CALIB_FIX_PRINCIPAL_POINT
+                        0
                     )
                 }
                 CameraModelType.FISHEYE -> {
-                    val K = Mat.eye(3, 3, CvType.CV_64F)
-                    val D = Mat.zeros(4, 1, CvType.CV_64F)
                     Calib3d.fisheye_calibrate(
                         objectPoints,
                         imagePoints,
                         size,
-                        K,
-                        D,
+                        cameraMatrix,
+                        distCoeffs,
                         rvecs,
                         tvecs,
                         Calib3d.fisheye_CALIB_RECOMPUTE_EXTRINSIC or
                                 Calib3d.fisheye_CALIB_CHECK_COND or
                                 Calib3d.fisheye_CALIB_FIX_SKEW
                     )
-                    K.copyTo(cameraMatrix)
-                    D.copyTo(distCoeffs)
-                    K.release()
-                    D.release()
-                    // Return the RMS error
-                    0.0 // fisheye_calibrate doesn't return RMS directly
                 }
             }
 
-            if (rms > currentConfig.maxReprojectionError) {
+            if (!rms.isFinite() || rms >= currentConfig.maxReprojectionError) {
                 status = CalibrationStatus.FAILED
                 return Result.failure(IllegalStateException(
-                    "Reprojection error too high: $rms > ${currentConfig.maxReprojectionError}"
+                    "Reprojection error too high: $rms (must be below ${currentConfig.maxReprojectionError} px)"
                 ))
             }
 
@@ -248,20 +239,10 @@ class IntrinsicCalibrator : ICalibrationCapture {
             val cx = cameraMatrix.get(0, 2)[0]
             val cy = cameraMatrix.get(1, 2)[0]
 
-            val distCoeffsArray = DoubleArray(distCoeffs.rows())
-            for (i in 0 until distCoeffs.rows()) {
-                distCoeffsArray[i] = distCoeffs.get(i, 0)[0]
-            }
-
-            // Clean up
-            cameraMatrix.release()
-            distCoeffs.release()
-            rvecs.forEach { it.release() }
-            tvecs.forEach { it.release() }
-            imagePoints.forEach { it.release() }
-            objectPoints.forEach { it.release() }
-            imagePoints.clear()
-            objectPoints.clear()
+            val distCoeffsArray = DoubleArray(distCoeffs.total().toInt())
+            distCoeffs.get(0, 0, distCoeffsArray)
+            check(fx > 0 && fy > 0 && listOf(fx, fy, cx, cy).all { it.isFinite() } &&
+                distCoeffsArray.isNotEmpty() && distCoeffsArray.all { it.isFinite() }) { "Invalid camera model" }
 
             status = CalibrationStatus.COMPLETED
 
@@ -272,7 +253,7 @@ class IntrinsicCalibrator : ICalibrationCapture {
                 cy = cy,
                 distortionCoeffs = distCoeffsArray,
                 reprojectionError = rms,
-                captureCount = frameCounter.get(),
+                captureCount = imagePoints.size,
                 imageWidth = size.width.toInt(),
                 imageHeight = size.height.toInt(),
                 cameraModel = currentConfig.cameraModel
@@ -280,7 +261,27 @@ class IntrinsicCalibrator : ICalibrationCapture {
         } catch (e: Exception) {
             status = CalibrationStatus.FAILED
             Result.failure(e)
+        } finally {
+            cameraMatrix.release()
+            distCoeffs.release()
+            rvecs.forEach { it.release() }
+            tvecs.forEach { it.release() }
+            releasePoints()
         }
+    }
+
+    private fun releasePoints() {
+        imagePoints.forEach { it.release() }
+        objectPoints.forEach { it.release() }
+        imagePoints.clear()
+        objectPoints.clear()
+    }
+
+    @Synchronized
+    fun reset() {
+        releasePoints()
+        status = CalibrationStatus.IDLE
+        config = null
     }
 
     override fun startExtrinsicCalibration(config: ExtrinsicCalibConfig): Result<Unit> {

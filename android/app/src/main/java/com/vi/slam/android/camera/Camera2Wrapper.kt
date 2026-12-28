@@ -41,6 +41,9 @@ class Camera2Wrapper(
         }
     }
 
+    fun characteristics(cameraId: String): CameraCharacteristics =
+        cameraManager.getCameraCharacteristics(cameraId)
+
     /**
      * Get supported camera configurations for a specific camera.
      *
@@ -95,7 +98,11 @@ class Camera2Wrapper(
      * @throws CameraException if camera cannot be opened
      * @throws SecurityException if camera permission is not granted
      */
-    suspend fun openCamera(cameraId: String, handler: Handler? = null): Result<CameraDevice> {
+    suspend fun openCamera(
+        cameraId: String,
+        handler: Handler? = null,
+        onFailure: (CameraException) -> Unit = {}
+    ): Result<CameraDevice> {
         // Check camera permission
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED) {
@@ -108,16 +115,14 @@ class Camera2Wrapper(
                     override fun onOpened(camera: CameraDevice) {
                         if (continuation.isActive) {
                             continuation.resume(Result.success(camera))
-                        }
+                        } else camera.close()
                     }
 
                     override fun onDisconnected(camera: CameraDevice) {
                         camera.close()
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(
-                                CameraException("Camera $cameraId was disconnected")
-                            )
-                        }
+                        val failure = CameraException("Camera $cameraId was disconnected")
+                        if (continuation.isActive) continuation.resumeWithException(failure)
+                        else onFailure(failure)
                     }
 
                     override fun onError(camera: CameraDevice, error: Int) {
@@ -130,17 +135,12 @@ class Camera2Wrapper(
                             ERROR_CAMERA_SERVICE -> "Fatal camera service error"
                             else -> "Unknown camera error: $error"
                         }
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(
-                                CameraException("Failed to open camera $cameraId: $errorMessage")
-                            )
-                        }
+                        val failure = CameraException("Failed to open camera $cameraId: $errorMessage")
+                        if (continuation.isActive) continuation.resumeWithException(failure)
+                        else onFailure(failure)
                     }
                 }, handler)
 
-                continuation.invokeOnCancellation {
-                    // Cleanup if coroutine is cancelled before camera opens
-                }
             } catch (e: CameraAccessException) {
                 continuation.resumeWithException(
                     CameraException("Camera access exception for $cameraId", e)

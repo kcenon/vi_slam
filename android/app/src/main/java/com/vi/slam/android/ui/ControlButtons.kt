@@ -1,5 +1,6 @@
 package com.vi.slam.android.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -11,26 +12,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
-/**
- * Control buttons for recording and streaming.
- *
- * @param isRecording Whether recording is active
- * @param isStreaming Whether streaming is active
- * @param onRecordClick Callback when record button is clicked
- * @param onStreamClick Callback when stream button is clicked
- * @param onSettingsClick Callback when settings button is clicked
- * @param onCalibrationClick Callback when calibration button is clicked
- * @param onHistoryClick Callback when history button is clicked
- * @param modifier Modifier for the button container
- */
 @Composable
 fun ControlButtons(
     isRecording: Boolean,
-    isStreaming: Boolean,
+    canRecord: Boolean,
+    busy: Boolean,
     onRecordClick: () -> Unit,
-    onStreamClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onCalibrationClick: () -> Unit,
     onHistoryClick: () -> Unit,
@@ -44,38 +34,35 @@ fun ControlButtons(
     ) {
         // Top row: Settings, Calibration, and History buttons
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
+            modifier = Modifier.align(Alignment.End)
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f), CircleShape),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // History button
-            IconButton(onClick = onHistoryClick) {
+            IconButton(onClick = onHistoryClick, enabled = !isRecording && !busy) {
                 Icon(
                     imageVector = Icons.Default.List,
-                    contentDescription = "History",
-                    tint = MaterialTheme.colorScheme.onSurface
+                    contentDescription = "History"
                 )
             }
 
             Spacer(modifier = Modifier.width(8.dp))
 
             // Calibration button
-            IconButton(onClick = onCalibrationClick) {
+            IconButton(onClick = onCalibrationClick, enabled = !isRecording && !busy) {
                 Icon(
                     imageVector = Icons.Default.Build,
-                    contentDescription = "Calibration",
-                    tint = MaterialTheme.colorScheme.onSurface
+                    contentDescription = "Calibration"
                 )
             }
 
             Spacer(modifier = Modifier.width(8.dp))
 
             // Settings button
-            IconButton(onClick = onSettingsClick) {
+            IconButton(onClick = onSettingsClick, enabled = !isRecording && !busy) {
                 Icon(
                     imageVector = Icons.Default.Settings,
-                    contentDescription = "Settings",
-                    tint = MaterialTheme.colorScheme.onSurface
+                    contentDescription = "Settings"
                 )
             }
         }
@@ -91,79 +78,34 @@ fun ControlButtons(
             // Record button
             RecordButton(
                 isRecording = isRecording,
+                enabled = canRecord,
                 onClick = onRecordClick
             )
 
             // Stream button
-            StreamButton(
-                isStreaming = isStreaming,
-                onClick = onStreamClick
-            )
-        }
-    }
-}
-
-/**
- * Record button with toggle state.
- */
-@Composable
-private fun RecordButton(
-    isRecording: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    FloatingActionButton(
-        onClick = onClick,
-        modifier = modifier.size(72.dp),
-        shape = CircleShape,
-        containerColor = if (isRecording) Color.Red else MaterialTheme.colorScheme.error,
-        contentColor = Color.White
-    ) {
-        if (isRecording) {
-            // Stop icon: Square (using Canvas)
-            Canvas(modifier = Modifier.size(36.dp)) {
-                drawRect(
-                    color = Color.White,
-                    topLeft = Offset(size.width * 0.25f, size.height * 0.25f),
-                    size = androidx.compose.ui.geometry.Size(
-                        size.width * 0.5f,
-                        size.height * 0.5f
-                    )
-                )
-            }
-        } else {
-            // Record icon: Circle (using Canvas)
-            Canvas(modifier = Modifier.size(36.dp)) {
-                drawCircle(
-                    color = Color.White,
-                    radius = size.minDimension / 2,
-                    center = Offset(size.width / 2, size.height / 2)
-                )
+            FilledIconButton(enabled = false, onClick = {}, modifier = Modifier.size(72.dp)) {
+                Icon(Icons.Default.Send, "Streaming disabled", Modifier.size(36.dp))
             }
         }
     }
 }
 
-/**
- * Stream button with toggle state.
- */
 @Composable
-private fun StreamButton(
-    isStreaming: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    FloatingActionButton(
+private fun RecordButton(isRecording: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    FilledIconButton(
+        enabled = enabled,
         onClick = onClick,
-        modifier = modifier.size(72.dp),
+        modifier = Modifier.size(72.dp).semantics {
+            contentDescription = if (isRecording) "Stop recording" else "Start recording"
+        },
         shape = CircleShape,
-        containerColor = if (isStreaming) Color.Blue else MaterialTheme.colorScheme.primary,
-        contentColor = Color.White
-    ) {
-        Icon(
-            imageVector = if (isStreaming) Icons.Default.Close else Icons.Default.Send,
-            contentDescription = if (isStreaming) "Stop Streaming" else "Start Streaming",
-            modifier = Modifier.size(36.dp)
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = if (isRecording) Color.Red else MaterialTheme.colorScheme.error
         )
+    ) {
+        Canvas(modifier = Modifier.size(32.dp)) {
+            if (isRecording) drawRect(color = Color.White)
+            else drawCircle(color = Color.White)
+        }
     }
 }

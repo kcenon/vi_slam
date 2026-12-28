@@ -26,8 +26,8 @@ class SessionRepositoryTest {
     @Before
     fun setup() {
         mockContext = mock(Context::class.java)
-        testFilesDir = createTempDir("vi_slam_test")
-        `when`(mockContext.filesDir).thenReturn(testFilesDir)
+        testFilesDir = kotlin.io.path.createTempDirectory("vi_slam_test").toFile()
+        `when`(mockContext.getExternalFilesDir("recordings")).thenReturn(File(testFilesDir, "recordings"))
         repository = SessionRepository(mockContext)
     }
 
@@ -53,18 +53,20 @@ class SessionRepositoryTest {
     @Test
     fun `loadSessions should parse valid session metadata`() = runTest {
         // Create test session directory with metadata
-        val sessionsDir = File(testFilesDir, "sessions")
+        val sessionsDir = File(testFilesDir, "recordings")
         sessionsDir.mkdirs()
 
         val sessionDir = File(sessionsDir, "session_001")
         sessionDir.mkdirs()
 
-        val metadataFile = File(sessionDir, "metadata.txt")
+        val metadataFile = File(sessionDir, "metadata.json")
         metadataFile.writeText("""
-            start_time=1609459200000
-            duration=120000
-            frame_count=3600
-            imu_sample_count=12000
+            {
+              "start_time": 1609459200000,
+              "duration_ms": 120000,
+              "frame_count": 3600,
+              "imu_sample_count": 12000
+            }
         """.trimIndent())
 
         // Create a dummy file to calculate size
@@ -84,12 +86,14 @@ class SessionRepositoryTest {
 
     @Test
     fun `loadSessions should skip invalid session directories`() = runTest {
-        val sessionsDir = File(testFilesDir, "sessions")
+        val sessionsDir = File(testFilesDir, "recordings")
         sessionsDir.mkdirs()
 
         // Create session without metadata file
         val invalidSessionDir = File(sessionsDir, "invalid_session")
         invalidSessionDir.mkdirs()
+        File(sessionsDir, "corrupt").apply { mkdirs() }
+            .resolve("metadata.json").writeText("{")
 
         repository.loadSessions()
         val sessions = repository.sessionsFlow.first()

@@ -96,7 +96,7 @@ class RecoveryTest {
 
             1000100000,gyro,0.01,-0.02,0.00
 
-        """.trimIndent())
+        """.trimIndent() + "\n")
 
         // Validate and repair
         val result = CsvRecovery.validateAndRepair(csvFile)

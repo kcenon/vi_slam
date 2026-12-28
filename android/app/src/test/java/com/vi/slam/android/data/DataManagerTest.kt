@@ -367,7 +367,7 @@ class DataManagerTest {
         val initialStats = dataManager.getStatistics()
         assertEquals("Initial frame count should be 0", 0, initialStats.frameCount)
 
-        // Simulate multiple frames
+        waitForNextMillisecond()
         dataManager.onFrameAvailable(frameTimestampNs = 1000000000L, frameSequence = 1)
         dataManager.onFrameAvailable(frameTimestampNs = 1050000000L, frameSequence = 2)
         dataManager.onFrameAvailable(frameTimestampNs = 1100000000L, frameSequence = 3)
@@ -538,10 +538,17 @@ class DataManagerTest {
         dataManager.stopSession()
     }
 
+    // Cached rates use the wall clock in milliseconds at the last callback.
+    private fun waitForNextMillisecond() {
+        val now = System.currentTimeMillis()
+        while (System.currentTimeMillis() == now) Thread.sleep(1)
+    }
+
     @Test
     fun testStatistics_sessionSummaryContainsFinalStats() {
         dataManager.initialize()
         dataManager.startSession(SessionMode.RECORD_ONLY)
+        waitForNextMillisecond()
 
         // Process some frames
         dataManager.onFrameAvailable(frameTimestampNs = 1000000000L, frameSequence = 1)

@@ -1,6 +1,7 @@
 package com.vi.slam.android.data
 
 import android.content.Context
+import com.google.gson.JsonParser
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,26 +20,13 @@ class SessionRepository(private val context: Context) {
      * Load all sessions from storage.
      */
     suspend fun loadSessions() {
-        val sessionList = mutableListOf<Session>()
-        val sessionsDir = File(context.filesDir, "sessions")
-
-        if (sessionsDir.exists() && sessionsDir.isDirectory) {
-            sessionsDir.listFiles()?.forEach { sessionDir ->
-                if (sessionDir.isDirectory) {
-                    val metadataFile = File(sessionDir, "metadata.txt")
-                    if (metadataFile.exists()) {
-                        try {
-                            val session = parseMetadata(sessionDir, metadataFile)
-                            sessionList.add(session)
-                        } catch (e: Exception) {
-                            // Skip invalid sessions
-                        }
-                    }
-                }
-            }
-        }
-
-        _sessions.value = sessionList.sortedByDescending { it.startTime }
+        val folders = context.getExternalFilesDir("recordings")?.listFiles().orEmpty()
+        _sessions.value = folders.mapNotNull { folder ->
+            val file = File(folder, "metadata.json")
+            if (folder.isDirectory && file.isFile) {
+                runCatching { parseMetadata(folder, file) }.getOrNull()
+            } else null
+        }.sortedByDescending { it.startTime }
     }
 
     /**
@@ -79,17 +67,12 @@ class SessionRepository(private val context: Context) {
      * Parse metadata file to create Session object.
      */
     private fun parseMetadata(sessionDir: File, metadataFile: File): Session {
-        val metadata = metadataFile.readLines()
-            .associate {
-                val parts = it.split("=", limit = 2)
-                if (parts.size == 2) parts[0] to parts[1] else "" to ""
-            }
-
+        val metadata = metadataFile.reader().use { JsonParser().parse(it).asJsonObject }
         val id = sessionDir.name
-        val startTime = metadata["start_time"]?.toLongOrNull() ?: 0L
-        val duration = metadata["duration"]?.toLongOrNull() ?: 0L
-        val frameCount = metadata["frame_count"]?.toIntOrNull() ?: 0
-        val imuSampleCount = metadata["imu_sample_count"]?.toIntOrNull() ?: 0
+        val startTime = metadata["start_time"].asLong
+        val duration = (metadata["duration_ms"] ?: metadata["estimated_duration_ms"]).asLong
+        val frameCount = (metadata["frame_count"] ?: metadata["recovered_frame_count"]).asInt
+        val imuSampleCount = (metadata["imu_sample_count"] ?: metadata["recovered_imu_count"]).asInt
         val thumbnailPath = File(sessionDir, "thumbnail.jpg").let {
             if (it.exists()) it.absolutePath else null
         }

@@ -100,13 +100,13 @@ class IceServerConfigTest {
     }
 
     @Test
-    fun `Custom servers without credentials have null username and password`() {
+    fun `Custom servers without credentials have empty username and password`() {
         val uri = "stun:stun.example.com:3478"
         val servers = IceServerConfig.createCustomServers(listOf(uri))
 
         val server = servers.first()
-        assertNull("Username should be null when not provided", server.username)
-        assertNull("Password should be null when not provided", server.password)
+        assertEquals("", server.username)
+        assertEquals("", server.password)
     }
 
     @Test
