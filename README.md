@@ -1,4 +1,4 @@
-> Status: archived 2026-09. No further maintenance; kept for reference.
+> [Offline feasibility prototype for underground parking](docs/parking_prototype_plan.md) is in development.
 
 # VI-SLAM: Visual-Inertial SLAM System
 
