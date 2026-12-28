@@ -2,6 +2,7 @@
 #define VI_SLAM_E2E_TEST_FIXTURE_HPP
 
 #include "common/types.hpp"
+#include "offline/offline_session_loader.hpp"
 #include "slam/slam_engine.hpp"
 #include <chrono>
 #include <fstream>
@@ -49,12 +50,17 @@ public:
     E2ETestResult runLatencyTest(size_t numFrames, double targetLatencyMs);
 
     // Data access
-    size_t getNumTestSamples() const { return testSamples_.size(); }
-    const TestSample& getTestSample(size_t index) const;
+    size_t getNumTestSamples() const {
+        return recorded_ ? recorded_->frames().size() : testSamples_.size();
+    }
+    TestSample getTestSample(size_t index) const;
+    const std::vector<Pose6DoF>& getReceivedPoses() const { return receivedPoses_; }
 
 protected:
     // Test data
     std::vector<TestSample> testSamples_;
+    std::unique_ptr<offline::OfflineSessionLoader> recorded_;
+    mutable size_t nextRecordedFrame_ = 0;
     std::unique_ptr<SLAMEngine> engine_;
 
     // Test configuration

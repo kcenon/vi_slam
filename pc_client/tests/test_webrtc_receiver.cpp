@@ -52,6 +52,7 @@ TEST_F(WebRTCReceiverTest, VideoCallback) {
 
     // Wait for callback
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    receiver_->disconnect();  // Join the callback thread before reading captured locals.
 
     EXPECT_TRUE(callbackCalled);
     EXPECT_GT(receivedTimestamp, 0);
@@ -71,6 +72,7 @@ TEST_F(WebRTCReceiverTest, IMUCallback) {
 
     // Wait for callback
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    receiver_->disconnect();  // Join the callback thread before reading captured locals.
 
     EXPECT_TRUE(callbackCalled);
 }

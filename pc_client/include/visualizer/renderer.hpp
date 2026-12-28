@@ -5,7 +5,6 @@
 #include <string>
 #include <Eigen/Core>
 #include <Eigen/Geometry>
-#include <opencv2/opencv.hpp>
 
 namespace vi_slam {
 namespace visualizer {
@@ -28,6 +27,7 @@ public:
         bool vsync = true;          // Enable vertical sync
         int targetFps = 60;         // Target FPS
         Eigen::Vector4f clearColor = Eigen::Vector4f(0.1f, 0.1f, 0.1f, 1.0f);
+        bool useCurrentContext = false;  // Host owns the window and event loop
     };
 
     Renderer();
@@ -122,6 +122,7 @@ protected:
                                         const Eigen::Vector3f& up);
 
 private:
+    bool createWindow();
     // OpenGL window handle (using void* to avoid exposing GLFW in header)
     void* window_;
 
