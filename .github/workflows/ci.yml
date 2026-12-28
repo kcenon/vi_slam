@@ -12,7 +12,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-22.04, macos-latest]
+        # Only a merge into main needs the macOS release and debug builds.
+        os: >-
+          ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && '["ubuntu-22.04", "macos-latest"]' || '["ubuntu-22.04"]') }}
         build_type: [Release, Debug]
 
     steps:
