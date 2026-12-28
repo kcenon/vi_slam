@@ -5,6 +5,8 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.HandlerThread
 import android.util.Log
 
 /**
@@ -59,13 +61,15 @@ class IMUCaptureService(
     @Volatile
     private var isCapturing = false
 
+    private var worker: HandlerThread? = null
+
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             try {
                 val sample = IMUSample.fromSensorEvent(event)
 
-                // Validate sensor data
-                if (!sample.isValid()) {
+                // Preserve the full sensor range, including vibration spikes.
+                if (!sample.x.isFinite() || !sample.y.isFinite() || !sample.z.isFinite()) {
                     Log.w(TAG, "Invalid sensor data: type=${sample.type}, values=${sample.valuesArray().contentToString()}")
                     return
                 }
@@ -109,25 +113,20 @@ class IMUCaptureService(
             ?: throw SensorException("Gyroscope not available")
 
         // Register listeners with SENSOR_DELAY_FASTEST
-        val accelRegistered = sensorManager.registerListener(
-            sensorListener,
-            accelerometer,
-            SensorManager.SENSOR_DELAY_FASTEST
-        )
-
-        val gyroRegistered = sensorManager.registerListener(
-            sensorListener,
-            gyroscope,
-            SensorManager.SENSOR_DELAY_FASTEST
-        )
-
-        if (!accelRegistered || !gyroRegistered) {
-            // Unregister directly because isCapturing is still false here
+        val thread = HandlerThread("IMU capture").apply { start() }
+        try {
+            val handler = Handler(thread.looper)
+            if (!sensorManager.registerListener(sensorListener, accelerometer, SensorManager.SENSOR_DELAY_FASTEST, handler) ||
+                !sensorManager.registerListener(sensorListener, gyroscope, SensorManager.SENSOR_DELAY_FASTEST, handler)) {
+                throw SensorException("Failed to register sensor listeners")
+            }
+            worker = thread
+            isCapturing = true
+        } catch (e: Exception) {
             sensorManager.unregisterListener(sensorListener)
-            throw SensorException("Failed to register sensor listeners")
+            thread.quitSafely()
+            throw e
         }
-
-        isCapturing = true
         Log.i(TAG, "IMU capture started")
     }
 
@@ -138,6 +137,8 @@ class IMUCaptureService(
         }
 
         sensorManager.unregisterListener(sensorListener)
+        worker?.quitSafely()
+        worker = null
         isCapturing = false
         Log.i(TAG, "IMU capture stopped")
     }

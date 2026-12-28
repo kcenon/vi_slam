@@ -1,43 +1,18 @@
 package com.vi.slam.android.ui
 
-import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.vi.slam.android.data.SettingsRepository
 
-/**
- * Main screen of the VI-SLAM application.
- * Shows camera preview, control buttons, and status information.
- *
- * @param context Application context for ViewModel initialization
- * @param viewModel ViewModel managing the main screen state
- * @param onSettingsClick Callback when settings button is clicked
- * @param onCalibrationClick Callback when calibration button is clicked
- * @param onHistoryClick Callback when history button is clicked
- * @param modifier Modifier for the screen container
- */
 @Composable
 fun MainScreen(
-    context: Context,
-    viewModel: MainViewModel = viewModel(
-        factory = viewModelFactory {
-            initializer {
-                MainViewModel(
-                    context = context,
-                    settingsRepository = SettingsRepository(context)
-                )
-            }
-        }
-    ),
+    viewModel: MainViewModel,
     onSettingsClick: () -> Unit = {},
     onCalibrationClick: () -> Unit = {},
     onHistoryClick: () -> Unit = {},
@@ -52,6 +27,7 @@ fun MainScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             // Camera preview (background layer)
             CameraPreview(
+                viewModel = viewModel,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -67,11 +43,16 @@ fun MainScreen(
                 )
 
                 // Control buttons (bottom layer)
+                uiState.recordingError?.let { message ->
+                    Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                        Text(message, modifier = Modifier.padding(12.dp))
+                    }
+                }
                 ControlButtons(
                     isRecording = uiState.isRecording,
-                    isStreaming = uiState.isStreaming,
+                    canRecord = uiState.ready && !uiState.busy,
+                    busy = uiState.busy,
                     onRecordClick = { viewModel.toggleRecording() },
-                    onStreamClick = { viewModel.toggleStreaming() },
                     onSettingsClick = onSettingsClick,
                     onCalibrationClick = onCalibrationClick,
                     onHistoryClick = onHistoryClick,

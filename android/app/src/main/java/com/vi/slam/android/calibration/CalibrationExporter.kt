@@ -278,6 +278,27 @@ class CalibrationExporter {
         return data
     }
 
+    /** A fixed mount supplies height only. The identity transform is an initial estimate. */
+    fun exportParkingCalibration(result: IntrinsicCalibResult, heightMeters: Double, file: File) {
+        require(heightMeters.isFinite() && heightMeters > 0) { "Enter a positive mount height in meters" }
+        require(result.reprojectionError in 0.0..<0.5) { "Reprojection error must be below 0.5 px" }
+        val data = linkedMapOf(
+            "cam0" to buildCameraIntrinsicsYaml(result),
+            "H_cam" to heightMeters,
+            "T_cam_imu" to List(4) { row -> List(4) { col -> if (col == row) 1.0 else 0.0 } },
+            "extrinsics_status" to "initial_identity"
+        )
+        val options = DumperOptions().apply {
+            defaultFlowStyle = DumperOptions.FlowStyle.AUTO
+            width = 256
+            indentWithIndicator = true
+            indicatorIndent = 2
+        }
+        val pending = File(file.parentFile, "${file.name}.tmp")
+        pending.bufferedWriter().use { Yaml(options).dump(data, it) }
+        check(pending.renameTo(file)) { "Cannot save calibration" }
+    }
+
     /**
      * Export intrinsics only to YAML
      */

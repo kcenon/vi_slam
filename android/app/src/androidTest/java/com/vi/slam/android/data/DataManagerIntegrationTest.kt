@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.vi.slam.android.sensor.IMUCircularBuffer
 import com.vi.slam.android.sensor.IMUSample
+import com.vi.slam.android.sensor.SensorType
 import com.vi.slam.android.sensor.SynchronizedData
 import com.vi.slam.android.sensor.TimestampSynchronizer
 import kotlinx.coroutines.delay
@@ -32,6 +33,13 @@ class DataManagerIntegrationTest {
     private lateinit var outputBaseDir: File
     private lateinit var timestampSynchronizer: TimestampSynchronizer
     private lateinit var imuBuffer: IMUCircularBuffer
+
+    private fun addSamplePair(
+        timeNs: Long, ax: Float = 0f, ay: Float = 0f, gx: Float = 0f, gy: Float = 0f, gz: Float = 0f
+    ) {
+        imuBuffer.add(IMUSample(timeNs, SensorType.ACCELEROMETER, ax, ay, 9.8f))
+        imuBuffer.add(IMUSample(timeNs, SensorType.GYROSCOPE, gx, gy, gz))
+    }
 
     @Before
     fun setUp() {
@@ -124,7 +132,7 @@ class DataManagerIntegrationTest {
     }
 
     @Test
-    fun testDataRouting_singleDestination() = runBlocking {
+    fun testDataRouting_singleDestination() = runBlocking<Unit> {
         dataManager.initialize()
 
         val destination = TestDataDestination()
@@ -135,17 +143,7 @@ class DataManagerIntegrationTest {
         // Add IMU samples to buffer
         val baseTime = System.nanoTime()
         for (i in 0 until 10) {
-            imuBuffer.add(
-                IMUSample(
-                    timestampNs = baseTime + i * 5_000_000L,
-                    accelX = 0.1f,
-                    accelY = 0.2f,
-                    accelZ = 9.8f,
-                    gyroX = 0.01f,
-                    gyroY = 0.02f,
-                    gyroZ = 0.03f
-                )
-            )
+            addSamplePair(baseTime + i * 5_000_000L, 0.1f, 0.2f, 0.01f, 0.02f, 0.03f)
         }
 
         // Simulate frame arrival
@@ -160,7 +158,7 @@ class DataManagerIntegrationTest {
     }
 
     @Test
-    fun testDataRouting_multipleDestinations() = runBlocking {
+    fun testDataRouting_multipleDestinations() = runBlocking<Unit> {
         dataManager.initialize()
 
         val destination1 = TestDataDestination()
@@ -176,17 +174,7 @@ class DataManagerIntegrationTest {
         // Add IMU samples
         val baseTime = System.nanoTime()
         for (i in 0 until 10) {
-            imuBuffer.add(
-                IMUSample(
-                    timestampNs = baseTime + i * 5_000_000L,
-                    accelX = 0.0f,
-                    accelY = 0.0f,
-                    accelZ = 9.8f,
-                    gyroX = 0.0f,
-                    gyroY = 0.0f,
-                    gyroZ = 0.0f
-                )
-            )
+            addSamplePair(baseTime + i * 5_000_000L)
         }
 
         // Simulate multiple frames
@@ -204,24 +192,14 @@ class DataManagerIntegrationTest {
     }
 
     @Test
-    fun testStatisticsAccuracy_frameCount() = runBlocking {
+    fun testStatisticsAccuracy_frameCount() = runBlocking<Unit> {
         dataManager.initialize()
         dataManager.startSession(SessionMode.RECORD_ONLY)
 
         // Add IMU samples
         val baseTime = System.nanoTime()
         for (i in 0 until 50) {
-            imuBuffer.add(
-                IMUSample(
-                    timestampNs = baseTime + i * 5_000_000L,
-                    accelX = 0.0f,
-                    accelY = 0.0f,
-                    accelZ = 9.8f,
-                    gyroX = 0.0f,
-                    gyroY = 0.0f,
-                    gyroZ = 0.0f
-                )
-            )
+            addSamplePair(baseTime + i * 5_000_000L)
         }
 
         // Process 10 frames
@@ -240,7 +218,7 @@ class DataManagerIntegrationTest {
     }
 
     @Test
-    fun testStatisticsAccuracy_fps() = runBlocking {
+    fun testStatisticsAccuracy_fps() = runBlocking<Unit> {
         dataManager.initialize()
         dataManager.startSession(SessionMode.RECORD_ONLY)
 
@@ -248,26 +226,16 @@ class DataManagerIntegrationTest {
 
         // Add IMU samples
         for (i in 0 until 100) {
-            imuBuffer.add(
-                IMUSample(
-                    timestampNs = baseTime + i * 5_000_000L,
-                    accelX = 0.0f,
-                    accelY = 0.0f,
-                    accelZ = 9.8f,
-                    gyroX = 0.0f,
-                    gyroY = 0.0f,
-                    gyroZ = 0.0f
-                )
-            )
+            addSamplePair(baseTime + i * 5_000_000L)
         }
 
         // Simulate 30 FPS for 1 second
         val frameInterval = 33_000_000L // ~30 FPS
         for (frame in 1..30) {
+            // The statistics snapshot uses elapsed wall time at the last callback.
+            delay(frameInterval / 1_000_000L)
             dataManager.onFrameAvailable(baseTime + frame * frameInterval, frame.toLong())
         }
-
-        delay(1100) // Wait at least 1 second
 
         val stats = dataManager.getStatistics()
         assertTrue("Average FPS should be > 20", stats.averageFps > 20f)
@@ -277,7 +245,7 @@ class DataManagerIntegrationTest {
     }
 
     @Test
-    fun testStatisticsAccuracy_imuRate() = runBlocking {
+    fun testStatisticsAccuracy_imuRate() = runBlocking<Unit> {
         dataManager.initialize()
         dataManager.startSession(SessionMode.RECORD_ONLY)
 
@@ -286,25 +254,14 @@ class DataManagerIntegrationTest {
         // Add 200 Hz IMU samples for 1 second
         val imuInterval = 5_000_000L // 200 Hz
         for (i in 0 until 200) {
-            imuBuffer.add(
-                IMUSample(
-                    timestampNs = baseTime + i * imuInterval,
-                    accelX = 0.0f,
-                    accelY = 0.0f,
-                    accelZ = 9.8f,
-                    gyroX = 0.0f,
-                    gyroY = 0.0f,
-                    gyroZ = 0.0f
-                )
-            )
+            addSamplePair(baseTime + i * imuInterval)
         }
 
         // Simulate frames to trigger IMU association
         for (frame in 1..10) {
+            delay(100)
             dataManager.onFrameAvailable(baseTime + frame * 100_000_000L, frame.toLong())
         }
-
-        delay(1100)
 
         val stats = dataManager.getStatistics()
         assertTrue("IMU sample count should be > 0", stats.imuSampleCount > 0)
@@ -314,7 +271,7 @@ class DataManagerIntegrationTest {
     }
 
     @Test
-    fun testDynamicEnableDisable_destination() = runBlocking {
+    fun testDynamicEnableDisable_destination() = runBlocking<Unit> {
         dataManager.initialize()
 
         val destination = TestDataDestination()
@@ -326,17 +283,7 @@ class DataManagerIntegrationTest {
 
         // Add IMU samples
         for (i in 0 until 20) {
-            imuBuffer.add(
-                IMUSample(
-                    timestampNs = baseTime + i * 5_000_000L,
-                    accelX = 0.0f,
-                    accelY = 0.0f,
-                    accelZ = 9.8f,
-                    gyroX = 0.0f,
-                    gyroY = 0.0f,
-                    gyroZ = 0.0f
-                )
-            )
+            addSamplePair(baseTime + i * 5_000_000L)
         }
 
         // Send 3 frames with destination enabled
@@ -394,7 +341,7 @@ class DataManagerIntegrationTest {
     }
 
     @Test
-    fun testErrorHandling_destinationException() = runBlocking {
+    fun testErrorHandling_destinationException() = runBlocking<Unit> {
         dataManager.initialize()
 
         val goodDestination = TestDataDestination()
@@ -413,17 +360,7 @@ class DataManagerIntegrationTest {
 
         val baseTime = System.nanoTime()
         for (i in 0 until 10) {
-            imuBuffer.add(
-                IMUSample(
-                    timestampNs = baseTime + i * 5_000_000L,
-                    accelX = 0.0f,
-                    accelY = 0.0f,
-                    accelZ = 9.8f,
-                    gyroX = 0.0f,
-                    gyroY = 0.0f,
-                    gyroZ = 0.0f
-                )
-            )
+            addSamplePair(baseTime + i * 5_000_000L)
         }
 
         // Should not throw despite failing destination
@@ -438,7 +375,7 @@ class DataManagerIntegrationTest {
     }
 
     @Test
-    fun testPerformance_1000Frames() = runBlocking {
+    fun testPerformance_1000Frames() = runBlocking<Unit> {
         dataManager.initialize()
 
         val destination = TestDataDestination()
@@ -450,17 +387,7 @@ class DataManagerIntegrationTest {
 
         // Add sufficient IMU samples
         for (i in 0 until 5000) {
-            imuBuffer.add(
-                IMUSample(
-                    timestampNs = baseTime + i * 5_000_000L,
-                    accelX = 0.0f,
-                    accelY = 0.0f,
-                    accelZ = 9.8f,
-                    gyroX = 0.0f,
-                    gyroY = 0.0f,
-                    gyroZ = 0.0f
-                )
-            )
+            addSamplePair(baseTime + i * 5_000_000L)
         }
 
         val startProcessing = System.currentTimeMillis()
@@ -517,7 +444,7 @@ class DataManagerIntegrationTest {
     }
 
     @Test
-    fun testRealisticDataRates_30FpsCamera_200HzIMU() = runBlocking {
+    fun testRealisticDataRates_30FpsCamera_200HzIMU() = runBlocking<Unit> {
         dataManager.initialize()
 
         val destination = TestDataDestination()
@@ -536,17 +463,7 @@ class DataManagerIntegrationTest {
 
             while (System.currentTimeMillis() - startTime < testDurationMs) {
                 val elapsed = System.currentTimeMillis() - startTime
-                imuBuffer.add(
-                    IMUSample(
-                        timestampNs = baseTime + elapsed * 1_000_000L,
-                        accelX = 0.0f,
-                        accelY = 0.0f,
-                        accelZ = 9.8f,
-                        gyroX = 0.0f,
-                        gyroY = 0.0f,
-                        gyroZ = 0.0f
-                    )
-                )
+                addSamplePair(baseTime + elapsed * 1_000_000L)
                 Thread.sleep(imuInterval)
             }
         }
@@ -570,7 +487,7 @@ class DataManagerIntegrationTest {
 
         val stats = dataManager.getStatistics()
         assertTrue("Frame count should be around 30", stats.frameCount in 25..35)
-        assertTrue("IMU sample count should be around 200", stats.imuSampleCount in 150..250)
+        assertTrue("Expected around 200 accel/gyro pairs", stats.imuSampleCount / 2 in 150..250)
         assertTrue("Average FPS should be around 30", stats.averageFps in 20f..40f)
 
         dataManager.stopSession()

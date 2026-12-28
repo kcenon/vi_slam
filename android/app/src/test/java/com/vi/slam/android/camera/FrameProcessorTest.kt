@@ -9,11 +9,17 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mock
 import org.mockito.Mockito.*
-import org.mockito.junit.MockitoJUnitRunner
+import org.junit.Rule
+import org.mockito.junit.MockitoJUnit
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.nio.ByteBuffer
 
-@RunWith(MockitoJUnitRunner::class)
+// Use distinct Camera2 keys. The JVM android.jar stubs expose null for both metadata keys.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class FrameProcessorTest {
+    @get:Rule val mockito = MockitoJUnit.rule()
 
     @Mock
     private lateinit var mockImage: Image
