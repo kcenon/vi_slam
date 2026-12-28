@@ -1,5 +1,6 @@
 #include "e2e_test_fixture.hpp"
-#include "latency_measurement.hpp"
+#include "../offline_fixture.hpp"
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -48,12 +49,17 @@ bool loadGroundTruth(const std::string& filePath, std::vector<vi_slam::Pose6DoF>
             continue;
         }
 
+        const bool euroc = line.find(',') != std::string::npos;
+        std::replace(line.begin(), line.end(), ',', ' ');
         std::istringstream iss(line);
         int64_t timestamp;
         double tx, ty, tz, qx, qy, qz, qw;
 
-        if (!(iss >> timestamp >> tx >> ty >> tz >> qx >> qy >> qz >> qw)) {
-            continue;
+        if (!(iss >> timestamp >> tx >> ty >> tz)) return false;
+        if (euroc) {
+            if (!(iss >> qw >> qx >> qy >> qz)) return false;
+        } else if (!(iss >> qx >> qy >> qz >> qw)) {
+            return false;
         }
 
         vi_slam::Pose6DoF pose;
@@ -68,19 +74,45 @@ bool loadGroundTruth(const std::string& filePath, std::vector<vi_slam::Pose6DoF>
     return !poses.empty();
 }
 
+// Exercise the real file reader, E2E replay and ATE arithmetic without requiring
+// a downloaded dataset or claiming any accuracy for the placeholder adapter.
+int selfTest() {
+    SessionFiles files;
+    files.writeEuroc();
+    E2ETestFixture fixture;
+    if (!fixture.setUp() || !fixture.loadRecordedSequence(files.root.string()) ||
+        fixture.getNumTestSamples() != 3) return 1;
+    const auto sample = fixture.getTestSample(1);
+    if (sample.timestampNs != SessionFiles::startNs + 50000000 ||
+        sample.image.at<unsigned char>(0, 0) != 10 || sample.imuMeasurements.size() != 10 ||
+        sample.imuMeasurements.front().angularVelocity.x() != 1 ||
+        sample.imuMeasurements.back().acceleration.z() != 6) return 1;
+    const auto replay = fixture.runStreamingTest(3);
+    if (!replay.success || replay.processedFrames != 3 || replay.droppedFrames) return 1;
+
+    const auto path = files.root / "mav0/state_groundtruth_estimate0/data.csv";
+    std::vector<Pose6DoF> reference;
+    if (!loadGroundTruth(path.string(), reference) || reference.size() != 3 ||
+        reference[1].position.x() != 10 || reference[0].orientation.w() != 1) return 1;
+    auto offset = reference;
+    for (auto& pose : offset) pose.position.y() += 0.05;
+    if (std::abs(computeATERMSE(offset, reference) - 0.05) > 1e-9 ||
+        computeATERMSE(std::vector<Pose6DoF>(), reference) >= 0) return 1;
+
+    std::cout << "PASS: EuRoC file replay and ATE arithmetic self-test" << std::endl;
+    return 0;
+}
+
 int main(int argc, char** argv) {
     std::cout << "=== EuRoC Dataset Benchmark Test ===" << std::endl;
 
-    // Parse command line arguments
-    std::string datasetPath = "/tmp/euroc_mh_01";
-    std::string groundTruthPath = "/tmp/euroc_mh_01/state_groundtruth_estimate0/data.csv";
-
-    if (argc >= 2) {
-        datasetPath = argv[1];
-    }
-    if (argc >= 3) {
-        groundTruthPath = argv[2];
-    }
+    if (argc == 2 && std::string(argv[1]) == "--self-test") return selfTest();
+    const bool replayOnly = argc == 3 && std::string(argv[2]) == "--replay-only";
+    const std::string datasetPath = argc > 1 ? argv[1] : "/tmp/euroc_mh_01";
+    auto root = std::filesystem::path(datasetPath);
+    if (std::filesystem::is_directory(root / "mav0")) root /= "mav0";
+    const std::string groundTruthPath = argc > 2 && !replayOnly
+        ? argv[2] : (root / "state_groundtruth_estimate0/data.csv").string();
 
     // Create test fixture
     E2ETestFixture fixture;
@@ -129,12 +161,19 @@ int main(int argc, char** argv) {
     std::cout << "  Processed frames: " << result.processedFrames << std::endl;
     std::cout << "  Average latency: " << result.averageLatencyMs << " ms" << std::endl;
 
+    if (replayOnly) {
+        std::cout << "Replay only. No trajectory accuracy measurement requested." << std::endl;
+        return result.processedFrames == numFrames && !result.droppedFrames ? 0 : 1;
+    }
+
     // Align trajectories and compute ATE
     std::cout << "\n[5/6] Computing trajectory accuracy (ATE RMSE)..." << std::endl;
 
-    // For this test, we assume the fixture stores estimated poses
-    // In a real implementation, this would require trajectory alignment
-    std::vector<vi_slam::Pose6DoF> estimatedPoses;  // Retrieved from fixture
+    const auto& estimatedPoses = fixture.getReceivedPoses();
+    if (estimatedPoses.empty()) {
+        std::cerr << "No estimated poses. ATE is unavailable." << std::endl;
+        return 1;
+    }
 
     // Compute ATE RMSE
     double ateRMSE = computeATERMSE(estimatedPoses, groundTruth);

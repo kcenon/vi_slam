@@ -73,6 +73,7 @@ void E2ETestFixture::tearDown() {
     }
 
     // Clear test data
+    recorded_.reset();
     testSamples_.clear();
     receivedPoses_.clear();
     receivedStatuses_.clear();
@@ -86,6 +87,7 @@ bool E2ETestFixture::loadTestData(const std::string& dataPath) {
     // In production, this would load from actual dataset files
 
     const size_t numSamples = 100;
+    recorded_.reset();
     testSamples_.clear();
     testSamples_.reserve(numSamples);
 
@@ -108,13 +110,26 @@ bool E2ETestFixture::loadTestData(const std::string& dataPath) {
 }
 
 bool E2ETestFixture::loadRecordedSequence(const std::string& sequencePath) {
-    // TODO: Implement loading from recorded dataset (EuRoC, TUM-VI, etc.)
-    std::cout << "Loading recorded sequence from: " << sequencePath << std::endl;
-    return loadTestData(sequencePath);  // Fallback to synthetic data for now
+    testSamples_.clear();
+    recorded_.reset();
+    receivedPoses_.clear();
+    receivedStatuses_.clear();
+    try {
+        auto session = std::make_unique<offline::OfflineSessionLoader>(sequencePath);
+        if (!engine_ || !engine_->loadCalibration(session->calibrationPath().string())) {
+            return false;
+        }
+        recorded_ = std::move(session);
+        nextRecordedFrame_ = 0;
+        return true;
+    } catch (const std::exception& e) {
+        std::cerr << "Cannot load recording: " << e.what() << std::endl;
+        return false;
+    }
 }
 
 E2ETestResult E2ETestFixture::runStreamingTest(size_t numFrames) {
-    E2ETestResult result;
+    E2ETestResult result{};
     result.success = true;
     result.processedFrames = 0;
     result.droppedFrames = 0;
@@ -125,18 +140,26 @@ E2ETestResult E2ETestFixture::runStreamingTest(size_t numFrames) {
         return result;
     }
 
-    if (testSamples_.empty()) {
+    if (!getNumTestSamples()) {
         result.success = false;
         result.errorMessage = "No test data loaded";
         return result;
     }
 
-    const size_t framesToProcess = std::min(numFrames, testSamples_.size());
+    const size_t framesToProcess = std::min(numFrames, getNumTestSamples());
     frameLatencies_.clear();
     frameLatencies_.reserve(framesToProcess);
 
     for (size_t i = 0; i < framesToProcess; ++i) {
-        const auto& sample = testSamples_[i];
+        TestSample sample;
+        try {
+            sample = getTestSample(i);
+        } catch (const std::exception& e) {
+            result.success = false;
+            result.droppedFrames = framesToProcess - i;
+            result.errorMessage = e.what();
+            return result;
+        }
 
         auto startTime = std::chrono::high_resolution_clock::now();
 
@@ -185,11 +208,24 @@ E2ETestResult E2ETestFixture::runLatencyTest(size_t numFrames, double targetLate
     return result;
 }
 
-const TestSample& E2ETestFixture::getTestSample(size_t index) const {
-    if (index >= testSamples_.size()) {
-        throw std::out_of_range("Test sample index out of range");
+TestSample E2ETestFixture::getTestSample(size_t index) const {
+    if (!recorded_) {
+        return testSamples_.at(index);
     }
-    return testSamples_[index];
+    const auto ns = recorded_->frames().at(index).timestampNs();
+    if (index < nextRecordedFrame_) {
+        recorded_->rewind();
+        nextRecordedFrame_ = 0;
+    }
+    // Sequential replay retains one decoded frame even for a full drive.
+    cv::Mat image;
+    while (nextRecordedFrame_ <= index) {
+        if (!recorded_->readImage(image)) {
+            throw std::runtime_error("Unexpected end of recorded video");
+        }
+        ++nextRecordedFrame_;
+    }
+    return {ns, image, recorded_->imuForFrame(index)};
 }
 
 void E2ETestFixture::onPoseReceived(const Pose6DoF& pose) {

@@ -73,7 +73,7 @@ public:
      * Displays the 3D visualizer viewport within an ImGui window.
      * Handles input forwarding and viewport resizing.
      */
-    void render();
+    void render(bool tracking = false);
 
     /**
      * Update panel state (call in main loop before render).
@@ -126,7 +126,6 @@ private:
     // Viewport state
     int viewportWidth_;
     int viewportHeight_;
-    bool viewportResized_;
 
     // Window state
     bool windowFocused_;

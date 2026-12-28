@@ -106,6 +106,7 @@ private:
     unsigned int vbo_;          // Vertex Buffer Object (positions)
     unsigned int colorVbo_;     // Color Buffer Object
     unsigned int shaderProgram_;
+    unsigned int vao_ = 0;
 
     size_t pointCount_;
     bool hasColors_;

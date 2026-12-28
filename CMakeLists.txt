@@ -29,7 +29,7 @@ if(ENABLE_COVERAGE)
 endif()
 
 # Find required packages
-find_package(OpenCV 4.5 REQUIRED)
+find_package(OpenCV 4.5 REQUIRED COMPONENTS core imgproc imgcodecs videoio features2d)
 find_package(Eigen3 REQUIRED NO_MODULE)
 
 # Optional ROS support
@@ -92,6 +92,8 @@ endif()
 # Source files
 set(COMMON_SOURCES
     src/common/logging.cpp
+    src/offline/offline_session_loader.cpp
+    src/offline/quality_report.cpp
     src/slam/slam_engine.cpp
     src/slam/adapters/vins_mono_adapter.cpp
     src/slam/adapters/openvins_adapter.cpp

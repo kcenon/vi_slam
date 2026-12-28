@@ -5,11 +5,7 @@
 #include "visualizer/camera_controller.hpp"
 #include "visualizer/status_overlay.hpp"
 #include "imgui.h"
-#ifdef __APPLE__
-#include <OpenGL/gl.h>
-#else
-#include <GL/gl.h>
-#endif
+#include "visualizer/gl_core.hpp"
 #include <iostream>
 #include <cmath>
 
@@ -23,7 +19,6 @@ VisualizationPanel::VisualizationPanel()
       renderbuffer_(0),
       viewportWidth_(0),
       viewportHeight_(0),
-      viewportResized_(false),
       windowFocused_(false),
       windowHovered_(false) {
 }
@@ -47,7 +42,7 @@ bool VisualizationPanel::initialize(const Config& config) {
     visualizer::Renderer::Config rendererConfig;
     rendererConfig.width = viewportWidth_;
     rendererConfig.height = viewportHeight_;
-    rendererConfig.title = "VI-SLAM Visualizer";
+    rendererConfig.useCurrentContext = true;
 
     if (!renderer_->initialize(rendererConfig)) {
         std::cerr << "Failed to initialize renderer" << std::endl;
@@ -128,13 +123,18 @@ void VisualizationPanel::shutdown() {
     std::cout << "VisualizationPanel shut down" << std::endl;
 }
 
-void VisualizationPanel::render() {
+void VisualizationPanel::render(bool tracking) {
     if (!initialized_) {
         return;
     }
 
-    ImGui::Begin("3D Visualization", nullptr,
-                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::SetNextWindowSize(ImVec2(640, 480), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("3D Visualization", nullptr,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        windowFocused_ = windowHovered_ = false;
+        ImGui::End();
+        return;
+    }
 
     // Get available content region size
     ImVec2 contentRegion = ImGui::GetContentRegionAvail();
@@ -143,14 +143,14 @@ void VisualizationPanel::render() {
 
     // Check if viewport needs resizing
     if (newWidth > 0 && newHeight > 0 &&
-        (newWidth != viewportWidth_ || newHeight != viewportHeight_)) {
+        (!framebuffer_ || newWidth != viewportWidth_ || newHeight != viewportHeight_)) {
         viewportWidth_ = newWidth;
         viewportHeight_ = newHeight;
-        viewportResized_ = true;
+        resizeFramebuffer(newWidth, newHeight);
     }
 
     // Render scene to framebuffer
-    if (viewportWidth_ > 0 && viewportHeight_ > 0) {
+    if (framebuffer_ && newWidth > 0 && newHeight > 0) {
         renderScene();
 
         // Display framebuffer texture as ImGui image
@@ -158,6 +158,19 @@ void VisualizationPanel::render() {
                     ImVec2(static_cast<float>(viewportWidth_),
                            static_cast<float>(viewportHeight_)),
                     ImVec2(0, 1), ImVec2(1, 0));  // Flip Y coordinate
+
+        if (statusOverlay_) {
+            visualizer::StatusOverlay::Metrics metrics;
+            metrics.fps = renderer_->getFps();
+            metrics.pointCount = pointCloudRenderer_->getPointCount();
+            metrics.keyframeCount = trajectoryRenderer_->getPoseCount();
+            metrics.cameraPosition = cameraController_->getPosition();
+            if (tracking) {
+                metrics.trackingState = visualizer::StatusOverlay::TrackingState::Tracking;
+            }
+            statusOverlay_->updateMetrics(metrics);
+            statusOverlay_->render(viewportWidth_, viewportHeight_);
+        }
 
         // Track window focus and hover state
         windowFocused_ = ImGui::IsWindowFocused();
@@ -172,12 +185,6 @@ void VisualizationPanel::render() {
 void VisualizationPanel::update() {
     if (!initialized_) {
         return;
-    }
-
-    // Resize framebuffer if needed
-    if (viewportResized_) {
-        resizeFramebuffer(viewportWidth_, viewportHeight_);
-        viewportResized_ = false;
     }
 
     // Handle input if window is focused
@@ -200,9 +207,14 @@ void VisualizationPanel::update() {
 }
 
 bool VisualizationPanel::createFramebuffer(int width, int height) {
+    GLint previousFbo, previousTexture, previousBuffer;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousFbo);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousBuffer);
+
     // Generate framebuffer
     glGenFramebuffers(1, &framebuffer_);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer_);
 
     // Create texture for color attachment
     glGenTextures(1, &textureColorBuffer_);
@@ -210,26 +222,25 @@ bool VisualizationPanel::createFramebuffer(int width, int height) {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                           textureColorBuffer_, 0);
 
     // Create renderbuffer for depth and stencil attachment
     glGenRenderbuffers(1, &renderbuffer_);
     glBindRenderbuffer(GL_RENDERBUFFER, renderbuffer_);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+    glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
                              GL_RENDERBUFFER, renderbuffer_);
 
-    // Check framebuffer completeness
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    const bool complete = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousFbo);
+    glBindTexture(GL_TEXTURE_2D, previousTexture);
+    glBindRenderbuffer(GL_RENDERBUFFER, previousBuffer);
+    if (!complete) {
         std::cerr << "Framebuffer is not complete" << std::endl;
         deleteFramebuffer();
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        return false;
     }
-
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    return true;
+    return complete;
 }
 
 void VisualizationPanel::resizeFramebuffer(int width, int height) {
@@ -241,7 +252,9 @@ void VisualizationPanel::resizeFramebuffer(int width, int height) {
     deleteFramebuffer();
 
     // Create new framebuffer with new size
-    createFramebuffer(width, height);
+    if (!createFramebuffer(width, height)) {
+        return;
+    }
 
     // Update renderer projection matrix
     float aspect = static_cast<float>(width) / static_cast<float>(height);
@@ -277,38 +290,38 @@ void VisualizationPanel::deleteFramebuffer() {
 }
 
 void VisualizationPanel::renderScene() {
-    // Bind framebuffer for offscreen rendering
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+    GLint previousFbo, viewport[4], previousProgram, previousVao, previousVbo;
+    GLfloat clearColor[4], lineWidth, pointSize;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousFbo);
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previousVao);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previousVbo);
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor);
+    glGetFloatv(GL_LINE_WIDTH, &lineWidth);
+    glGetFloatv(GL_POINT_SIZE, &pointSize);
+    const auto depthTest = glIsEnabled(GL_DEPTH_TEST);
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer_);
     glViewport(0, 0, viewportWidth_, viewportHeight_);
-
-    // Clear framebuffer
+    glEnable(GL_DEPTH_TEST);
     glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    renderer_->beginFrame();
+    pointCloudRenderer_->render(renderer_->getViewMatrix(), renderer_->getProjectionMatrix());
+    trajectoryRenderer_->render(renderer_->getViewMatrix(), renderer_->getProjectionMatrix());
+    renderer_->endFrame();
 
-    // Render 3D content
-    if (renderer_) {
-        renderer_->beginFrame();
-
-        // Render visualizer components
-        if (pointCloudRenderer_) {
-            pointCloudRenderer_->render(renderer_->getViewMatrix(),
-                                       renderer_->getProjectionMatrix());
-        }
-
-        if (trajectoryRenderer_) {
-            trajectoryRenderer_->render(renderer_->getViewMatrix(),
-                                       renderer_->getProjectionMatrix());
-        }
-
-        if (statusOverlay_ && config_.showStatusOverlay) {
-            statusOverlay_->render(viewportWidth_, viewportHeight_);
-        }
-
-        renderer_->endFrame();
+    if (!depthTest) {
+        glDisable(GL_DEPTH_TEST);
     }
-
-    // Unbind framebuffer (return to default)
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glUseProgram(previousProgram);
+    glBindVertexArray(previousVao);
+    glBindBuffer(GL_ARRAY_BUFFER, previousVbo);
+    glLineWidth(lineWidth);
+    glPointSize(pointSize);
+    glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousFbo);
+    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
 }
 
 void VisualizationPanel::handleInput() {

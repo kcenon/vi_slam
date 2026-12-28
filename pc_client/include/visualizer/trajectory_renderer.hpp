@@ -134,6 +134,7 @@ private:
     unsigned int frustumVbo_;       // Vertex Buffer Object for frustums
     unsigned int frustumColorVbo_;  // Color Buffer Object for frustums
     unsigned int shaderProgram_;
+    unsigned int vao_ = 0;
 
     size_t poseCount_;
     size_t lineVertexCount_;

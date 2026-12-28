@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 
+add_executable(${PROJECT_NAME}_test_offline_session_loader test_offline_session_loader.cpp)
+target_link_libraries(${PROJECT_NAME}_test_offline_session_loader ${PROJECT_NAME})
+add_test(NAME ${PROJECT_NAME}_test_offline_session_loader COMMAND ${PROJECT_NAME}_test_offline_session_loader)
+
 # Test sources
 add_executable(test_vins_mono_adapter
     test_vins_mono_adapter.cpp

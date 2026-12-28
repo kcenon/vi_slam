@@ -16,20 +16,22 @@ set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
 set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG")
 
 # Find required packages
-find_package(OpenCV 4.5 REQUIRED)
+find_package(OpenCV 4.5 REQUIRED COMPONENTS core imgproc imgcodecs videoio features2d)
 find_package(Eigen3 REQUIRED NO_MODULE)
 find_package(Ceres QUIET)
 find_package(glfw3 QUIET)
 
-# Fetch Dear ImGui with pinned URL and hash for reproducible builds
-include(FetchContent)
-FetchContent_Declare(
-    imgui
-    URL https://github.com/ocornut/imgui/archive/refs/tags/v1.90.1.tar.gz
-    URL_HASH SHA256=21dcc985bb2ae8fe48047c86135dbc438d6980a8f2e08babbda5be820592f282
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-)
-FetchContent_MakeAvailable(imgui)
+if(glfw3_FOUND)
+    # Fetch Dear ImGui with pinned URL and hash for reproducible builds
+    include(FetchContent)
+    FetchContent_Declare(
+        imgui
+        URL https://github.com/ocornut/imgui/archive/refs/tags/v1.90.1.tar.gz
+        URL_HASH SHA256=21dcc985bb2ae8fe48047c86135dbc438d6980a8f2e08babbda5be820592f282
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    FetchContent_MakeAvailable(imgui)
+endif()
 
 # Check if ZMQ is available
 find_package(PkgConfig QUIET)
@@ -54,6 +56,12 @@ if(ZMQ_FOUND)
 endif()
 
 # Source files
+add_library(${PROJECT_NAME}_offline_session STATIC
+    ${PROJECT_SOURCE_DIR}/../src/offline/offline_session_loader.cpp
+    ${PROJECT_SOURCE_DIR}/../src/offline/quality_report.cpp
+)
+target_link_libraries(${PROJECT_NAME}_offline_session PUBLIC ${OpenCV_LIBS} Eigen3::Eigen)
+
 set(PC_CLIENT_SOURCES
     src/main.cpp
     src/webrtc_receiver.cpp
@@ -69,28 +77,35 @@ set(PC_CLIENT_SOURCES
 
 # Visualizer sources (optional, only if GLFW is found)
 if(glfw3_FOUND)
-    set(VISUALIZER_SOURCES
+    set(OFFSCREEN_SOURCES
+        src/ui/visualization_panel.cpp
         src/visualizer/renderer.cpp
         src/visualizer/point_cloud_renderer.cpp
         src/visualizer/trajectory_renderer.cpp
         src/visualizer/camera_controller.cpp
         src/visualizer/status_overlay.cpp
+    )
+    set(VISUALIZER_SOURCES
+        ${OFFSCREEN_SOURCES}
         src/ui/connection_panel.cpp
         src/ui/stats_panel.cpp
         src/ui/framework_panel.cpp
         src/ui/export_panel.cpp
-        src/ui/visualization_panel.cpp
         src/ui/config_panel.cpp
+        src/ui/offline_panel.cpp
         src/config/settings.cpp
     )
 
     # Dear ImGui sources
-    set(IMGUI_SOURCES
+    add_library(${PROJECT_NAME}_imgui_core STATIC
         ${imgui_SOURCE_DIR}/imgui.cpp
         ${imgui_SOURCE_DIR}/imgui_demo.cpp
         ${imgui_SOURCE_DIR}/imgui_draw.cpp
         ${imgui_SOURCE_DIR}/imgui_tables.cpp
         ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    )
+    target_include_directories(${PROJECT_NAME}_imgui_core PUBLIC ${imgui_SOURCE_DIR})
+    set(IMGUI_SOURCES
         ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
         ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
     )
@@ -105,8 +120,7 @@ add_executable(${PROJECT_NAME}
 
 # Link libraries
 target_link_libraries(${PROJECT_NAME}
-    ${OpenCV_LIBS}
-    Eigen3::Eigen
+    ${PROJECT_NAME}_offline_session
 )
 
 if(CERES_FOUND)
@@ -121,7 +135,7 @@ if(ZMQ_FOUND)
 endif()
 
 if(glfw3_FOUND)
-    target_link_libraries(${PROJECT_NAME} glfw)
+    target_link_libraries(${PROJECT_NAME} glfw ${PROJECT_NAME}_imgui_core)
     find_package(OpenGL REQUIRED)
     target_link_libraries(${PROJECT_NAME} ${OPENGL_LIBRARIES})
     target_compile_definitions(${PROJECT_NAME} PRIVATE HAVE_VISUALIZER)
@@ -133,6 +147,10 @@ if(glfw3_FOUND)
     )
 endif()
 
+# Keep the default adapter config available when launched from another directory.
+configure_file(../config/vins_mono.yaml config/vins_mono.yaml COPYONLY)
+install(FILES ../config/vins_mono.yaml DESTINATION bin/config)
+
 # Installation
 install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION bin
@@ -142,6 +160,15 @@ install(TARGETS ${PROJECT_NAME}
 option(BUILD_TESTS "Build tests" ON)
 if(BUILD_TESTS)
     enable_testing()
+    add_executable(${PROJECT_NAME}_test_offline_session_loader ../tests/test_offline_session_loader.cpp)
+    target_link_libraries(${PROJECT_NAME}_test_offline_session_loader ${PROJECT_NAME}_offline_session)
+    add_test(NAME ${PROJECT_NAME}_test_offline_session_loader COMMAND ${PROJECT_NAME}_test_offline_session_loader)
+
+    add_test(NAME ${PROJECT_NAME}_config COMMAND ${PROJECT_NAME}
+        --config ${PROJECT_SOURCE_DIR}/../config/pc_client_config.yaml --headless)
+    add_test(NAME ${PROJECT_NAME}_missing_session_path COMMAND ${PROJECT_NAME} --session)
+    set_tests_properties(${PROJECT_NAME}_missing_session_path PROPERTIES WILL_FAIL TRUE)
+
     find_package(GTest QUIET)
     if(GTest_FOUND)
         add_executable(test_webrtc_receiver
@@ -149,7 +176,7 @@ if(BUILD_TESTS)
             src/webrtc_receiver.cpp
         )
         target_link_libraries(test_webrtc_receiver
-            ${OpenCV_LIBS}
+            opencv_core
             Eigen3::Eigen
             GTest::GTest
             GTest::Main
@@ -163,7 +190,6 @@ if(BUILD_TESTS)
                 src/visualizer/renderer.cpp
             )
             target_link_libraries(test_renderer
-                ${OpenCV_LIBS}
                 Eigen3::Eigen
                 glfw
                 ${OPENGL_LIBRARIES}
@@ -178,7 +204,6 @@ if(BUILD_TESTS)
                 src/visualizer/point_cloud_renderer.cpp
             )
             target_link_libraries(test_point_cloud_renderer
-                ${OpenCV_LIBS}
                 Eigen3::Eigen
                 glfw
                 ${OPENGL_LIBRARIES}
@@ -193,7 +218,6 @@ if(BUILD_TESTS)
                 src/visualizer/trajectory_renderer.cpp
             )
             target_link_libraries(test_trajectory_renderer
-                ${OpenCV_LIBS}
                 Eigen3::Eigen
                 glfw
                 ${OPENGL_LIBRARIES}
@@ -207,7 +231,6 @@ if(BUILD_TESTS)
                 src/visualizer/camera_controller.cpp
             )
             target_link_libraries(test_camera_controller
-                ${OpenCV_LIBS}
                 Eigen3::Eigen
                 GTest::GTest
                 GTest::Main
@@ -219,7 +242,7 @@ if(BUILD_TESTS)
                 src/visualizer/status_overlay.cpp
             )
             target_link_libraries(test_status_overlay
-                ${OpenCV_LIBS}
+                ${PROJECT_NAME}_imgui_core
                 Eigen3::Eigen
                 glfw
                 ${OPENGL_LIBRARIES}
@@ -228,12 +251,24 @@ if(BUILD_TESTS)
             )
             add_test(NAME status_overlay_test COMMAND test_status_overlay)
 
+            add_executable(${PROJECT_NAME}_test_visualization_panel
+                tests/visualizer/test_visualization_panel.cpp
+                src/ui/offline_panel.cpp
+                ${OFFSCREEN_SOURCES}
+            )
+            target_link_libraries(${PROJECT_NAME}_test_visualization_panel
+                ${PROJECT_NAME}_offline_session ${PROJECT_NAME}_imgui_core
+                glfw ${OPENGL_LIBRARIES}
+                GTest::GTest GTest::Main
+            )
+            add_test(NAME visualization_panel_test COMMAND ${PROJECT_NAME}_test_visualization_panel)
+
             message(STATUS "  Visualizer tests: ENABLED")
         endif()
 
         message(STATUS "  Tests: ENABLED (GTest found)")
     else()
-        message(STATUS "  Tests: DISABLED (GTest not found)")
+        message(STATUS "  GTest suite disabled, offline session tests enabled")
     endif()
 else()
     message(STATUS "  Tests: DISABLED")

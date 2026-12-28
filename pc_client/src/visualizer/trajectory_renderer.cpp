@@ -1,10 +1,6 @@
 #include "visualizer/trajectory_renderer.hpp"
 
-#ifdef __APPLE__
-#define GL_SILENCE_DEPRECATION
-#endif
-
-#include <GLFW/glfw3.h>
+#include "visualizer/gl_core.hpp"
 #include <iostream>
 #include <cstring>
 #include <cmath>
@@ -202,6 +198,7 @@ void TrajectoryRenderer::render(const Eigen::Matrix4f& viewMatrix, const Eigen::
         return;
     }
 
+    glBindVertexArray(vao_);
     glUseProgram(shaderProgram_);
 
     // Set uniforms
@@ -212,7 +209,10 @@ void TrajectoryRenderer::render(const Eigen::Matrix4f& viewMatrix, const Eigen::
 
     // Render trajectory line
     if (lineVertexCount_ > 0) {
-        glLineWidth(config_.lineWidth);
+        // Forward-compatible contexts only guarantee a width of one.
+        GLint flags = 0;
+        glGetIntegerv(GL_CONTEXT_FLAGS, &flags);
+        glLineWidth((flags & GL_CONTEXT_FLAG_FORWARD_COMPATIBLE_BIT) ? 1.0f : config_.lineWidth);
 
         glBindBuffer(GL_ARRAY_BUFFER, lineVbo_);
         glEnableVertexAttribArray(0);
@@ -248,6 +248,7 @@ void TrajectoryRenderer::render(const Eigen::Matrix4f& viewMatrix, const Eigen::
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
+    glBindVertexArray(0);
 }
 
 void TrajectoryRenderer::clear() {
@@ -306,6 +307,7 @@ bool TrajectoryRenderer::createShaders() {
 }
 
 void TrajectoryRenderer::createBuffers() {
+    glGenVertexArrays(1, &vao_);
     // Create line VBOs
     glGenBuffers(1, &lineVbo_);
     glGenBuffers(1, &lineColorVbo_);
@@ -316,6 +318,8 @@ void TrajectoryRenderer::createBuffers() {
 }
 
 void TrajectoryRenderer::deleteBuffers() {
+    glDeleteVertexArrays(1, &vao_);
+    vao_ = 0;
     if (lineVbo_ != 0) {
         glDeleteBuffers(1, &lineVbo_);
         lineVbo_ = 0;

@@ -1,9 +1,13 @@
 #include <atomic>
 #include <iostream>
 #include <mutex>
+#include <filesystem>
+#include <stdexcept>
 #include <vector>
 #include <opencv2/opencv.hpp>
 #include <Eigen/Core>
+#include "offline/quality_report.hpp"
+#include "offline/yaml.hpp"
 #include "webrtc_receiver.hpp"
 #include "common/logging.hpp"
 #include "slam/slam_engine.hpp"
@@ -11,10 +15,12 @@
 #include "slam/output/pointcloud_exporter.hpp"
 
 #ifdef HAVE_VISUALIZER
-#include <GLFW/glfw3.h>
+#include "visualizer/gl_core.hpp"
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
+#include "ui/offline_panel.hpp"
+#include "visualizer/renderer.hpp"
 #include "ui/connection_panel.hpp"
 #include "ui/stats_panel.hpp"
 #include "ui/framework_panel.hpp"
@@ -25,11 +31,191 @@
 #include "visualizer/point_cloud_renderer.hpp"
 #endif
 
-static void glfwErrorCallback(int error, const char* description) {
-    std::cerr << "GLFW Error " << error << ": " << description << std::endl;
+namespace {
+
+namespace fs = std::filesystem;
+using namespace vi_slam;
+
+struct Options {
+    fs::path config;
+    fs::path session;
+    std::string framework = "vins_mono";
+    std::string signalingUrl = "ws://localhost:8080";
+    bool headless = false;
+    bool help = false;
+};
+
+SLAMFrameworkType frameworkType(const std::string& name) {
+    if (name == "vins_mono") return SLAMFrameworkType::VINS_MONO;
+    if (name == "openvins") return SLAMFrameworkType::OPENVINS;
+    if (name == "orbslam3") return SLAMFrameworkType::ORB_SLAM3;
+    if (name == "basalt") return SLAMFrameworkType::BASALT;
+    throw std::invalid_argument("Unknown SLAM framework: " + name);
 }
 
-int main(int argc, char** argv) {
+Options parseOptions(int argc, char** argv) {
+    Options options;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--help" || arg == "-h") {
+            options.help = true;
+            return options;
+        }
+        if (arg == "--headless") {
+            options.headless = true;
+        } else if (arg == "--session" || arg == "--config") {
+            auto& path = arg == "--session" ? options.session : options.config;
+            if (!path.empty() || ++i >= argc || !*argv[i] || std::string(argv[i]).rfind("--", 0) == 0) {
+                throw std::invalid_argument("Expected one path for " + arg);
+            }
+            path = argv[i];
+        } else if (argc == 2 && (arg.rfind("ws://", 0) == 0 || arg.rfind("wss://", 0) == 0)) {
+            options.signalingUrl = arg;
+        } else {
+            throw std::invalid_argument("Unknown argument: " + arg);
+        }
+    }
+    if (options.config.empty()) {
+        options.config = fs::path(argv[0]).parent_path() / "config/vins_mono.yaml";
+        if (!fs::is_regular_file(options.config)) options.config = "config/vins_mono.yaml";
+    }
+    const auto yaml = offline::readYaml(options.config);
+    const auto slam = yaml["slam"];
+    if (!slam.empty()) {
+        options.framework = slam["type"].string();
+        const fs::path file = slam["config_file"].string();
+        const auto parent = options.config.parent_path();
+        options.config = parent / file;
+        // The repository's pc_client_config.yaml uses paths relative to the project.
+        if (!fs::is_regular_file(options.config)) options.config = parent.parent_path() / file;
+        if (!fs::is_regular_file(options.config)) options.config = file;
+        if (file.empty() || !fs::is_regular_file(options.config)) {
+            throw std::invalid_argument("Missing slam.config_file: " + file.string());
+        }
+        const auto display = yaml["visualization"];
+        if (display.isMap()) {
+            const auto enabled = display["enable"];
+            options.headless |= enabled.string() == "false" || (enabled.isInt() && int(enabled) == 0);
+        }
+    }
+    return options;
+}
+
+void initializeEngine(SLAMEngine& engine, const std::string& framework,
+                      const fs::path& config, const fs::path& calibration) {
+    if (!engine.selectFramework(frameworkType(framework)) ||
+        !engine.initialize(config.string()) || !engine.loadCalibration(calibration.string())) {
+        throw std::runtime_error("Cannot initialize " + framework + " with " + config.string() +
+                                 " and " + calibration.string());
+    }
+}
+
+offline::QualityReport inspect(const fs::path& root, offline::OfflineSessionLoader& session,
+                               SLAMEngine& engine, const offline::FrameCallback& preview = {}) {
+    std::cout << "Inspecting " << session.frames().size() << " frames in " << root << std::endl;
+    auto report = offline::analyzeSession(session, [&](size_t index, const cv::Mat& image) {
+        for (const auto& sample : session.imuForFrame(index)) {
+            engine.processIMU(sample);
+        }
+        engine.processImage(image, session.frames()[index].timestampNs());
+        if (preview) preview(index, image);
+        if ((index + 1) % 1000 == 0) {
+            std::cout << "Analyzed " << index + 1 << " / " << session.frames().size() << std::endl;
+        }
+    });
+    std::cout << report.summary() << std::flush;
+    const auto output = root / "quality_report.json";
+    report.writeJson(output);
+    std::cout << "Report saved to " << output << std::endl;
+    return report;
+}
+
+#ifdef HAVE_VISUALIZER
+
+class Dashboard {
+public:
+    bool initialize() {
+        visualizer::Renderer::Config config;
+        config.title = "VI-SLAM PC Client Dashboard";
+        if (!renderer_.initialize(config)) return false;
+
+        IMGUI_CHECKVERSION();
+        ImGui::CreateContext();
+        auto& io = ImGui::GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+#ifdef IMGUI_HAS_DOCK
+        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+#endif
+        ImGui::StyleColorsDark();
+        glfwReady_ = ImGui_ImplGlfw_InitForOpenGL(glfwGetCurrentContext(), true);
+        glReady_ = glfwReady_ && ImGui_ImplOpenGL3_Init("#version 330");
+        return glReady_;
+    }
+
+    ~Dashboard() {
+        if (glReady_) ImGui_ImplOpenGL3_Shutdown();
+        if (glfwReady_) ImGui_ImplGlfw_Shutdown();
+        if (renderer_.isInitialized()) ImGui::DestroyContext();
+    }
+
+    bool closed() const { return renderer_.shouldClose(); }
+
+    void begin() {
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+    }
+
+    void present() {
+        ImGui::Render();
+        int width, height;
+        glfwGetFramebufferSize(glfwGetCurrentContext(), &width, &height);
+        glViewport(0, 0, width, height);
+        renderer_.beginFrame();
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        renderer_.endFrame();
+    }
+
+private:
+    visualizer::Renderer renderer_;
+    bool glfwReady_ = false;
+    bool glReady_ = false;
+};
+
+void showSession(Dashboard& dashboard, const fs::path& root, offline::OfflineSessionLoader& session,
+                 SLAMEngine& engine) {
+    ui::OfflinePanel panel(session);
+    double nextPreview = 0;
+    const auto report = inspect(root, session, engine, [&](size_t index, const cv::Mat& image) {
+        if (dashboard.closed()) {
+            throw std::runtime_error("Session analysis cancelled");
+        }
+        if (glfwGetTime() >= nextPreview) {
+            dashboard.begin();
+            panel.preview(index, image);
+            dashboard.present();
+            nextPreview = glfwGetTime() + 0.1;
+        }
+    });
+    panel.startPlayback(report);
+    while (!dashboard.closed()) {
+        dashboard.begin();
+        panel.render();
+        dashboard.present();
+    }
+}
+
+#endif
+
+}  // namespace
+
+int main(int argc, char** argv) try {
+    const auto options = parseOptions(argc, argv);
+    if (options.help) {
+        std::cout << "Usage: vi_slam_pc_client [--config <yaml>] [--session <recording_dir>] [--headless]\n"
+                  << "A session writes quality_report.json and never starts a network receiver.\n";
+        return 0;
+    }
     std::cout << "VI-SLAM PC Client" << std::endl;
     std::cout << "OpenCV version: " << CV_VERSION << std::endl;
     std::cout << "Eigen version: " << EIGEN_WORLD_VERSION << "."
@@ -47,54 +233,32 @@ int main(int argc, char** argv) {
     std::cout << "ZeroMQ: Not available" << std::endl;
 #endif
 
+    vi_slam::SLAMEngine slamEngine;
+    if (!options.session.empty()) {
+        vi_slam::offline::OfflineSessionLoader session(options.session);
+        initializeEngine(slamEngine, options.framework, options.config, session.calibrationPath());
 #ifdef HAVE_VISUALIZER
-    std::cout << "Visualizer: Available" << std::endl;
-
-    // Setup GLFW
-    glfwSetErrorCallback(glfwErrorCallback);
-    if (!glfwInit()) {
-        std::cerr << "Failed to initialize GLFW" << std::endl;
-        return 1;
+        if (!options.headless) {
+            Dashboard dashboard;
+            if (dashboard.initialize()) {
+                showSession(dashboard, options.session, session, slamEngine);
+                return 0;
+            }
+            std::cerr << "No display available. Continuing with console diagnostics.\n";
+        }
+#endif
+        inspect(options.session, session, slamEngine);
+        return 0;
     }
 
-    // GL 3.3 + GLSL 330
-    const char* glsl_version = "#version 330";
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-#ifdef __APPLE__
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
-#endif
+    // Outside a recording the repository's adapter YAML embeds its intrinsics.
+    initializeEngine(slamEngine, options.framework, options.config, options.config);
+    if (options.headless) return 0;
+    std::string signalingUrl = options.signalingUrl;
 
-    // Create window
-    GLFWwindow* window = glfwCreateWindow(1280, 720, "VI-SLAM PC Client Dashboard", nullptr, nullptr);
-    if (window == nullptr) {
-        std::cerr << "Failed to create GLFW window" << std::endl;
-        glfwTerminate();
-        return 1;
-    }
-    glfwMakeContextCurrent(window);
-    glfwSwapInterval(1); // Enable vsync
-
-    // Setup Dear ImGui context
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
-#ifdef IMGUI_HAS_DOCK
-    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-#endif
-
-    // Setup Dear ImGui style
-    ImGui::StyleColorsDark();
-
-    // Setup Platform/Renderer backends
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
-    ImGui_ImplOpenGL3_Init(glsl_version);
-
-    std::cout << "\nDear ImGui initialized successfully" << std::endl;
-    std::cout << "ImGui version: " << IMGUI_VERSION << std::endl;
+#ifdef HAVE_VISUALIZER
+    Dashboard dashboard;
+    if (!dashboard.initialize()) return 1;
 
     // Initialize WebRTC receiver
     std::cout << "\nInitializing WebRTC receiver..." << std::endl;
@@ -102,19 +266,12 @@ int main(int argc, char** argv) {
 
     if (!receiver.initialize()) {
         std::cerr << "Failed to initialize WebRTC receiver" << std::endl;
-        ImGui_ImplOpenGL3_Shutdown();
-        ImGui_ImplGlfw_Shutdown();
-        ImGui::DestroyContext();
-        glfwDestroyWindow(window);
-        glfwTerminate();
         return 1;
     }
 
     // Initialize thread-safe counters and SLAM backend
     std::atomic<int> frameCount{0};
     std::atomic<int> imuCount{0};
-    vi_slam::SLAMEngine slamEngine;
-    slamEngine.selectFramework(vi_slam::SLAMFrameworkType::VINS_MONO);
 
     std::mutex trajectoryMutex;
     std::vector<vi_slam::Pose6DoF> trajectoryHistory;
@@ -127,16 +284,9 @@ int main(int argc, char** argv) {
         }
     });
 
-    // Default signaling URL or from command line
-    std::string signalingUrl = "ws://localhost:8080";
-    if (argc > 1) {
-        signalingUrl = argv[1];
-    }
-
     bool connected = false;
-    bool showDemoWindow = true;
+    bool showDemoWindow = false;
     bool showMainWindow = true;
-    ImVec4 clearColor = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
     // Initialize UI panels
     vi_slam::ui::ConnectionPanel connectionPanel;
@@ -152,19 +302,14 @@ int main(int argc, char** argv) {
         // Continue without visualization
     }
 
+    frameworkPanel.setSelectedFramework(options.framework);
     // Set up framework panel callbacks
-    frameworkPanel.setFrameworkChangeCallback([&slamEngine](const std::string& frameworkId) {
-        std::cout << "Framework changed to: " << frameworkId << std::endl;
-        vi_slam::SLAMFrameworkType type = vi_slam::SLAMFrameworkType::VINS_MONO;
-        if (frameworkId == "openvins") {
-            type = vi_slam::SLAMFrameworkType::OPENVINS;
-        } else if (frameworkId == "orbslam3") {
-            type = vi_slam::SLAMFrameworkType::ORB_SLAM3;
-        } else if (frameworkId == "basalt") {
-            type = vi_slam::SLAMFrameworkType::BASALT;
-        }
-        if (!slamEngine.selectFramework(type)) {
-            std::cerr << "Failed to switch SLAM framework to: " << frameworkId << std::endl;
+    frameworkPanel.setFrameworkChangeCallback([&slamEngine, &options](const std::string& frameworkId) {
+        const auto config = options.config.parent_path() / (frameworkId + ".yaml");
+        try {
+            initializeEngine(slamEngine, frameworkId, config, config);
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << std::endl;
         }
     });
 
@@ -173,8 +318,10 @@ int main(int argc, char** argv) {
         std::cout << "Applying configuration for: " << frameworkId << std::endl;
         auto it = config.find("configPath");
         if (it != config.end() && !it->second.empty()) {
-            if (!slamEngine.initialize(it->second)) {
-                std::cerr << "Failed to initialize SLAM engine with: " << it->second << std::endl;
+            try {
+                initializeEngine(slamEngine, frameworkId, it->second, it->second);
+            } catch (const std::exception& e) {
+                std::cerr << e.what() << std::endl;
             }
         }
     });
@@ -282,8 +429,8 @@ int main(int argc, char** argv) {
     std::cout << "\nEntering main loop. Close window to exit." << std::endl;
 
     // Main loop
-    while (!glfwWindowShouldClose(window)) {
-        glfwPollEvents();
+    while (!dashboard.closed()) {
+        dashboard.begin();
 
         // Sync new SLAM trajectory & map points to 3D visualizer on the OpenGL thread
         if (visualizationPanel.isInitialized() && visualizationDirty.exchange(false)) {
@@ -328,14 +475,10 @@ int main(int argc, char** argv) {
         statsPanel.updateRates(currentFrames, currentImu);
         frameworkPanel.update();
         exportPanel.update();
-        visualizationPanel.update();
         configPanel.update();
         connected = receiver.isConnected();
 
-        // Start the Dear ImGui frame
-        ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
-        ImGui::NewFrame();
+        visualizationPanel.update();
 
         // Show Dear ImGui demo window
         if (showDemoWindow) {
@@ -347,7 +490,7 @@ int main(int argc, char** argv) {
         statsPanel.render(receiver, currentFrames, currentImu);
         frameworkPanel.render();
         exportPanel.render();
-        visualizationPanel.render();
+        visualizationPanel.render(slamEngine.getStatus() == vi_slam::TrackingStatus::TRACKING);
         configPanel.render();
 
         // Main dashboard window
@@ -361,7 +504,7 @@ int main(int argc, char** argv) {
             ImGui::Text("Statistics");
             ImGui::Text("Frames received: %d", currentFrames);
             ImGui::Text("IMU samples received: %d", currentImu);
-            ImGui::Text("FPS: %.1f", io.Framerate);
+            ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
 
             ImGui::Separator();
 
@@ -371,17 +514,7 @@ int main(int argc, char** argv) {
             ImGui::End();
         }
 
-        // Rendering
-        ImGui::Render();
-        int display_w, display_h;
-        glfwGetFramebufferSize(window, &display_w, &display_h);
-        glViewport(0, 0, display_w, display_h);
-        glClearColor(clearColor.x * clearColor.w, clearColor.y * clearColor.w,
-                     clearColor.z * clearColor.w, clearColor.w);
-        glClear(GL_COLOR_BUFFER_BIT);
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-
-        glfwSwapBuffers(window);
+        dashboard.present();
     }
 
     // Cleanup
@@ -390,23 +523,17 @@ int main(int argc, char** argv) {
         receiver.disconnect();
     }
 
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplGlfw_Shutdown();
-    ImGui::DestroyContext();
-
-    glfwDestroyWindow(window);
-    glfwTerminate();
+    visualizationPanel.shutdown();
 
     std::cout << "Done." << std::endl;
     return 0;
 
 #else
     std::cout << "Visualizer: Not available (rebuild with GLFW support)" << std::endl;
+    if (argc > 1 && argv[1][0] == '-') return 0;
     std::cout << "\nInitializing WebRTC receiver..." << std::endl;
 
     // Fallback to console mode with SLAMEngine wired
-    vi_slam::SLAMEngine slamEngine;
-    slamEngine.selectFramework(vi_slam::SLAMFrameworkType::VINS_MONO);
     vi_slam::WebRTCReceiver receiver;
 
     if (!receiver.initialize()) {
@@ -434,10 +561,6 @@ int main(int argc, char** argv) {
         }
     });
 
-    std::string signalingUrl = "ws://localhost:8080";
-    if (argc > 1) {
-        signalingUrl = argv[1];
-    }
 
     std::cout << "Connecting to signaling server: " << signalingUrl << std::endl;
     if (!receiver.connect(signalingUrl)) {
@@ -454,4 +577,7 @@ int main(int argc, char** argv) {
     std::cout << "Done." << std::endl;
     return 0;
 #endif
+} catch (const std::exception& e) {
+    std::cerr << "PC client: " << e.what() << std::endl;
+    return 1;
 }

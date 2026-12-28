@@ -1,10 +1,6 @@
 #include "visualizer/point_cloud_renderer.hpp"
 
-#ifdef __APPLE__
-#define GL_SILENCE_DEPRECATION
-#endif
-
-#include <GLFW/glfw3.h>
+#include "visualizer/gl_core.hpp"
 #include <iostream>
 #include <cstring>
 
@@ -176,6 +172,7 @@ void PointCloudRenderer::render(const Eigen::Matrix4f& viewMatrix,
     }
 
     // Use shader program
+    glBindVertexArray(vao_);
     glUseProgram(shaderProgram_);
 
     // Set uniforms
@@ -215,6 +212,7 @@ void PointCloudRenderer::render(const Eigen::Matrix4f& viewMatrix,
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
     glUseProgram(0);
+    glBindVertexArray(0);
 }
 
 void PointCloudRenderer::clear() {
@@ -272,12 +270,15 @@ bool PointCloudRenderer::createShaders() {
 }
 
 void PointCloudRenderer::createBuffers() {
+    glGenVertexArrays(1, &vao_);
     // Generate VBOs
     glGenBuffers(1, &vbo_);
     glGenBuffers(1, &colorVbo_);
 }
 
 void PointCloudRenderer::deleteBuffers() {
+    glDeleteVertexArrays(1, &vao_);
+    vao_ = 0;
     if (vbo_ != 0) {
         glDeleteBuffers(1, &vbo_);
         vbo_ = 0;

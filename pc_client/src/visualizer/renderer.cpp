@@ -1,10 +1,6 @@
 #include "visualizer/renderer.hpp"
 
-#ifdef __APPLE__
-#define GL_SILENCE_DEPRECATION
-#endif
-
-#include <GLFW/glfw3.h>
+#include "visualizer/gl_core.hpp"
 #include <Eigen/Geometry>
 #include <iostream>
 #include <cmath>
@@ -53,6 +49,40 @@ bool Renderer::initialize(const Config& config) {
 
     config_ = config;
 
+    if (config_.useCurrentContext) {
+        window_ = glfwGetCurrentContext();
+        if (!window_) {
+            std::cerr << "No current GLFW context for offscreen rendering" << std::endl;
+            return false;
+        }
+    } else if (!createWindow()) {
+        return false;
+    }
+
+    // Initialize projection matrix
+    float aspect = static_cast<float>(config_.width) / static_cast<float>(config_.height);
+    projMatrix_ = createPerspective(45.0f, aspect, 0.1f, 1000.0f);
+
+    // Initialize view matrix (camera at origin looking down -Z)
+    viewMatrix_ = createLookAt(
+        Eigen::Vector3f(0.0f, 0.0f, 3.0f),
+        Eigen::Vector3f(0.0f, 0.0f, 0.0f),
+        Eigen::Vector3f(0.0f, 1.0f, 0.0f)
+    );
+
+    initialized_ = true;
+    lastFrameTime_ = glfwGetTime();
+    fpsUpdateTime_ = lastFrameTime_;
+
+    std::cout << "Renderer initialized successfully" << std::endl;
+    std::cout << "  Window: " << config_.width << "x" << config_.height << std::endl;
+    std::cout << "  OpenGL version: " << glGetString(GL_VERSION) << std::endl;
+    std::cout << "  GLSL version: " << glGetString(GL_SHADING_LANGUAGE_VERSION) << std::endl;
+
+    return true;
+}
+
+bool Renderer::createWindow() {
     // Set error callback
     glfwSetErrorCallback(glfwErrorCallback);
 
@@ -110,27 +140,6 @@ bool Renderer::initialize(const Config& config) {
         config_.clearColor[2],
         config_.clearColor[3]
     );
-
-    // Initialize projection matrix
-    float aspect = static_cast<float>(config_.width) / static_cast<float>(config_.height);
-    projMatrix_ = createPerspective(45.0f, aspect, 0.1f, 1000.0f);
-
-    // Initialize view matrix (camera at origin looking down -Z)
-    viewMatrix_ = createLookAt(
-        Eigen::Vector3f(0.0f, 0.0f, 3.0f),
-        Eigen::Vector3f(0.0f, 0.0f, 0.0f),
-        Eigen::Vector3f(0.0f, 1.0f, 0.0f)
-    );
-
-    initialized_ = true;
-    lastFrameTime_ = glfwGetTime();
-    fpsUpdateTime_ = lastFrameTime_;
-
-    std::cout << "Renderer initialized successfully" << std::endl;
-    std::cout << "  Window: " << config_.width << "x" << config_.height << std::endl;
-    std::cout << "  OpenGL version: " << glGetString(GL_VERSION) << std::endl;
-    std::cout << "  GLSL version: " << glGetString(GL_SHADING_LANGUAGE_VERSION) << std::endl;
-
     return true;
 }
 
@@ -139,13 +148,11 @@ void Renderer::shutdown() {
         return;
     }
 
-    if (window_) {
-        GLFWwindow* window = static_cast<GLFWwindow*>(window_);
-        glfwDestroyWindow(window);
-        window_ = nullptr;
+    if (!config_.useCurrentContext) {
+        glfwDestroyWindow(static_cast<GLFWwindow*>(window_));
+        glfwTerminate();
     }
-
-    glfwTerminate();
+    window_ = nullptr;
     initialized_ = false;
 
     std::cout << "Renderer shutdown complete" << std::endl;
@@ -180,7 +187,7 @@ void Renderer::beginFrame() {
 }
 
 void Renderer::endFrame() {
-    if (!initialized_ || !window_) {
+    if (!initialized_ || !window_ || config_.useCurrentContext) {
         return;
     }
 
